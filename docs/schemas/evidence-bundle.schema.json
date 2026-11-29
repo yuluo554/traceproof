@@ -1,0 +1,276 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/yuluo554/traceproof/docs/schemas/evidence-bundle.schema.json",
+  "title": "traceproof R2 evidence-bundle",
+  "description": "可脱敏分享的过程举证包：统一时间线（别名节点）、主张矩阵四态、覆盖缺口、脱敏政策、证据摘要与包 digest。不含原始日志。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "case_id",
+    "synthetic",
+    "status",
+    "raw_included",
+    "producer",
+    "redaction",
+    "timeline",
+    "claims_matrix",
+    "coverage",
+    "evidence_summary",
+    "limits",
+    "exit_code",
+    "digest"
+  ],
+  "properties": {
+    "schema": { "const": "traceproof.r2.bundle/1" },
+    "case_id": { "$ref": "#/definitions/id" },
+    "synthetic": { "type": "boolean" },
+    "status": { "enum": ["draft", "candidate", "blocked"] },
+    "raw_included": { "const": false },
+    "producer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "version"],
+      "properties": {
+        "tool": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+        "version": { "type": "string", "pattern": "^r2\\.[0-9]+$" }
+      }
+    },
+    "redaction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "policy_id",
+        "applied_before_ledger",
+        "alias_scope",
+        "alias_algorithm",
+        "leak_check"
+      ],
+      "properties": {
+        "policy_id": { "type": "string", "pattern": "^traceproof\\.redact/[0-9]+$" },
+        "applied_before_ledger": { "const": true },
+        "alias_scope": { "const": "bundle" },
+        "alias_algorithm": { "const": "hmac-sha256-12" },
+        "leak_check": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["passed", "findings", "scanner"],
+          "properties": {
+            "passed": { "const": true },
+            "findings": { "type": "integer", "minimum": 0, "maximum": 0 },
+            "scanner": { "type": "string", "pattern": "^traceproof\\.leak/[0-9]+$" }
+          }
+        }
+      }
+    },
+    "timeline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event_count", "events"],
+      "properties": {
+        "event_count": { "type": "integer", "minimum": 0 },
+        "events": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/event" }
+        }
+      }
+    },
+    "claims_matrix": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/matrixRow" }
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "domains", "gaps"],
+      "properties": {
+        "status": { "enum": ["complete", "partial"] },
+        "domains": {
+          "type": "array",
+          "minItems": 6,
+          "maxItems": 6,
+          "items": { "$ref": "#/definitions/domain" }
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "count"],
+            "properties": {
+              "code": { "type": "string", "pattern": "^[a-z][a-z0-9_-]*$" },
+              "count": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    "evidence_summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "events",
+        "tool_calls",
+        "file_changes",
+        "test_runs",
+        "pipeline_runs",
+        "verdict_counts"
+      ],
+      "properties": {
+        "events": { "type": "integer", "minimum": 0 },
+        "tool_calls": { "type": "integer", "minimum": 0 },
+        "file_changes": { "type": "integer", "minimum": 0 },
+        "test_runs": { "type": "integer", "minimum": 0 },
+        "pipeline_runs": { "type": "integer", "minimum": 0 },
+        "verdict_counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["claim", "refuted", "inconclusive", "not_checked"],
+          "properties": {
+            "claim": { "type": "integer", "minimum": 0 },
+            "refuted": { "type": "integer", "minimum": 0 },
+            "inconclusive": { "type": "integer", "minimum": 0 },
+            "not_checked": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    },
+    "limits": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1, "maxLength": 200 }
+    },
+    "exit_code": { "enum": [0, 1, 2, 3] },
+    "digest": { "$ref": "#/definitions/digest" }
+  },
+  "definitions": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+      "not": {
+        "pattern": "^([Cc][Oo][Nn]|[Pp][Rr][Nn]|[Aa][Uu][Xx]|[Nn][Uu][Ll]|[Cc][Oo][Mm][1-9]|[Ll][Pp][Tt][1-9])(\\..*)?$"
+      }
+    },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "isoTime": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event_id", "node", "kind", "action", "status"],
+      "properties": {
+        "event_id": { "$ref": "#/definitions/id" },
+        "node": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["session", "turn", "tool"],
+          "properties": {
+            "session": { "$ref": "#/definitions/id" },
+            "turn": { "type": "integer", "minimum": 0 },
+            "tool": {
+              "oneOf": [
+                { "$ref": "#/definitions/id" },
+                { "type": "null" }
+              ]
+            }
+          }
+        },
+        "kind": {
+          "enum": [
+            "session",
+            "system",
+            "attachment",
+            "control",
+            "tool_call",
+            "tool_result",
+            "file_change",
+            "test_run",
+            "pipeline_run",
+            "unknown"
+          ]
+        },
+        "action": { "type": "string", "pattern": "^[a-z][a-z0-9_-]*$" },
+        "status": { "enum": ["ok", "error", "unknown"] },
+        "at": { "$ref": "#/definitions/isoTime" },
+        "tool_name": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$" },
+        "file_alias": { "$ref": "#/definitions/id" },
+        "refs": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/id" }
+        }
+      }
+    },
+    "evidenceRef": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "event_id"],
+          "properties": {
+            "kind": { "const": "node" },
+            "event_id": { "$ref": "#/definitions/id" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "session", "turn_from", "turn_to"],
+          "properties": {
+            "kind": { "const": "scope" },
+            "session": { "$ref": "#/definitions/id" },
+            "turn_from": { "type": "integer", "minimum": 0 },
+            "turn_to": { "type": "integer", "minimum": 0 }
+          }
+        }
+      ]
+    },
+    "matrixRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["claim_id", "verb", "required", "status", "summary"],
+      "properties": {
+        "claim_id": { "$ref": "#/definitions/id" },
+        "verb": {
+          "enum": [
+            "agent-conflict",
+            "rework-evidence",
+            "session-replay",
+            "tool-ops-attribution",
+            "pipeline-run"
+          ]
+        },
+        "required": { "type": "boolean" },
+        "status": { "enum": ["claim", "refuted", "inconclusive", "not_checked"] },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "evidence_ref": { "$ref": "#/definitions/evidenceRef" },
+        "missing": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9_-]*$" }
+        }
+      }
+    },
+    "domain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "status", "observed"],
+      "properties": {
+        "id": {
+          "enum": [
+            "conversation",
+            "tool-events",
+            "file-changes",
+            "test-runs",
+            "pipeline-runs",
+            "multi-agent"
+          ]
+        },
+        "status": { "enum": ["complete", "partial", "not_applicable"] },
+        "observed": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

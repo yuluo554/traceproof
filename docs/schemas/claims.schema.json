@@ -1,0 +1,110 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/yuluo554/traceproof/docs/schemas/claims.schema.json",
+  "title": "traceproof R2 claims",
+  "description": "交付方登记的过程主张：断言、对应 verb、必需性、期望证据与必需主张覆盖清单。断言文本本身必须已脱敏。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "case_id", "synthetic", "coverage_policy", "claims", "digest"],
+  "properties": {
+    "schema": { "const": "traceproof.r2.claims/1" },
+    "case_id": { "$ref": "#/definitions/id" },
+    "synthetic": { "type": "boolean" },
+    "coverage_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "required_checks"],
+      "properties": {
+        "version": { "const": "r2.0" },
+        "required_checks": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["verb", "check"],
+            "properties": {
+              "verb": { "$ref": "#/definitions/verb" },
+              "check": { "$ref": "#/definitions/check" }
+            }
+          }
+        }
+      }
+    },
+    "claims": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "claim_id",
+          "verb",
+          "check",
+          "required",
+          "assertion_kind",
+          "assertion",
+          "expect",
+          "evidence_expected"
+        ],
+        "properties": {
+          "claim_id": { "$ref": "#/definitions/id" },
+          "verb": { "$ref": "#/definitions/verb" },
+          "check": { "$ref": "#/definitions/check" },
+          "required": { "type": "boolean" },
+          "assertion_kind": { "enum": ["presence", "absence", "state"] },
+          "assertion": { "type": "string", "minLength": 1, "maxLength": 400 },
+          "expect": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "type": ["string", "number", "integer", "boolean", "array"]
+            }
+          },
+          "evidence_expected": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["domain", "kind", "min_nodes"],
+            "properties": {
+              "domain": { "$ref": "#/definitions/domainId" },
+              "kind": { "enum": ["node", "scope"] },
+              "min_nodes": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    "digest": { "$ref": "#/definitions/digest" }
+  },
+  "definitions": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+      "not": {
+        "pattern": "^([Cc][Oo][Nn]|[Pp][Rr][Nn]|[Aa][Uu][Xx]|[Nn][Uu][Ll]|[Cc][Oo][Mm][1-9]|[Ll][Pp][Tt][1-9])(\\..*)?$"
+      }
+    },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "verb": {
+      "enum": [
+        "agent-conflict",
+        "rework-evidence",
+        "session-replay",
+        "tool-ops-attribution",
+        "pipeline-run"
+      ]
+    },
+    "check": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "domainId": {
+      "enum": [
+        "conversation",
+        "tool-events",
+        "file-changes",
+        "test-runs",
+        "pipeline-runs",
+        "multi-agent"
+      ]
+    }
+  }
+}

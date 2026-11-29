@@ -105,3 +105,16 @@ VerbMissing: 未注册的器官：no-such          # 退出码 3
 `test/traceproof-contract.test.js` 的 25 条用例锁住 §4 的四条约束与 §5 的四个退出码；
 其中「脱敏前置」这条是**结构性**验证：证据里的敏感键在 `makeRecord` 返回时就已是 `MASK`，
 并且序列化后的账本里搜不到原始值。
+
+## 10. R2 主体（目标契约，命令尚未实现）
+
+本页 §1–§9 描述的是**单器官 `check`** 的契约，R2 不改它。产品主体已转为
+**Agent 工作过程举证包**：`case ingest → case prove → bundle build → bundle verify`，
+四对象为 trace-manifest / claims / evidence-bundle / bundle-verify。
+
+- 四对象、四态判定、聚合退出码与文件名/ID 规则：[`r2-traceproof-contract.md`](r2-traceproof-contract.md)
+- 真实 Claude 导出的只读实测、解析缺口与敏感负控：[`r2-session-gate.md`](r2-session-gate.md)
+- 器官三分 5/0/5 与时间线适配缺口：[`r2-organ-boundaries.md`](r2-organ-boundaries.md)
+
+四条命令在 R2.1 才实现；R2.0 只提交契约、schema 与真实格式适配样本，
+`bin/traceproof` 的入口与 `list`/`check` 行为保持原样。

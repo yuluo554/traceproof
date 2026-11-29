@@ -1,0 +1,229 @@
+# traceproof R2 · 过程举证包契约（R2.0）
+
+> 本页是 R2.0 阶段的**目标契约**：`case ingest` / `case prove` / `bundle build` /
+> `bundle verify` 四条产品命令**尚未实现**。R2.0 只定义四对象、脱敏前置、四态判定、
+> 聚合退出码与文件名规则，并用一份真实会话导出证明格式适配可行。
+> 单器官 `traceproof check <slug>` 的契约（账本三态、痕迹节点、退出码 0/1/2/3）
+> 不受本页影响，仍以 [`traceproof.md`](traceproof.md) 为准。
+
+## 1. 一句话与边界
+
+**把 Agent「做了什么、改了几轮、哪些承诺没有证据」做成可脱敏分享、可独立复核的过程举证包。**
+
+做：
+
+- 从真实会话导出读事件，统一成一条时间线；
+- 把交付方登记的过程主张逐条判成 `claim` / `refuted` / `inconclusive` / `not_checked`；
+- 支持、推翻、不可判、未检查四种结论分开，且每条结论回到脱敏节点或覆盖窗口；
+- 缺证据、未读到、被脱敏影响而无法判的范围**本身**成为交付缺口。
+
+不做：
+
+- 不做最终文件/工件缺陷验收（那是 `byteproof` 的双边工件验收）；
+- 不做模型评分、Agent 排名、实时监控告警；
+- 不落未脱敏日志；不承诺司法证据效力；
+- 不把「测试命令转通过」扩大成「产品无缺陷」。
+
+## 2. 四对象
+
+| 对象 | schema | 落盘文件名 | 职责 | 发包必需条件 |
+|---|---|---|---|---|
+| trace-manifest | `traceproof.r2.manifest/1` | `<case_id>.manifest.json` | 源类型/harness、源 sha/字节、读取器、事件计数、格式指纹、解析缺口、时间范围、完整性 | 源 sha 与字节可复算；`unchanged_after_read=true` |
+| claims | `traceproof.r2.claims/1` | `<case_id>.claims.json` | 主张、检查类型、必需性、断言、对应 verb、期望证据、必需主张覆盖清单 | 必需主张覆盖 5 个核心检查；`claim_id` 唯一 |
+| evidence-bundle | `traceproof.r2.bundle/1` | `<case_id>.bundle.json` | 统一时间线、主张矩阵四态、覆盖缺口、脱敏政策、证据摘要、包 digest | `raw_included=false`；leak check `findings=0`；状态不得为 `final` |
+| bundle-verify | `traceproof.r2.verify/1` | `<case_id>.verify.json` | 输入声明、重建/重跑范围、第一处分歧、bundle digest、integrity 与语义分开 | `trusted_bundle_results=false`；无原始日志只能 `bundle_integrity_only` |
+
+四对象都带 `case_id`、`synthetic`、`schema`。`synthetic` 在四对象间必须一致：
+合成日志的包不能自称真实输入，真实输入也不能伪装成合成件。
+
+## 3. 统一事件模型与脱敏前置
+
+### 3.1 三个投影，一条时间线
+
+读取器（`reader.id` = `claude-jsonl` / `codex-jsonl`）把导出解析成同一事件流的三个投影：
+
+| 投影 | 消费方 | 内容 |
+|---|---|---|
+| `records` | `rework-evidence` / `session-replay`（`session.records`） | 已解析行，`seq` = 行号（1-based） |
+| `opslens-events` | `tool-ops-attribution`（`opslens.events/1`） | 工具调用事件（`status` 缺省 `unknown`，`tokens`/`duration_ms` 缺省 `null`） |
+| `timeline` | 举证包本体 | 统一事件：`event_id` / `node` / `kind` / `action` / `status` |
+
+三个投影必须来自**同一次读取**：不允许一个投影读原文件、另一个投影读缓存。
+
+### 3.2 节点与别名
+
+时间线节点是 `session + turn + tool`，另加事件别名：
+
+```json
+{"event_id": "ev-1a2b3c4d5e6f", "node": {"session": "se-1a2b3c4d5e6f", "turn": 1, "tool": "tc-1a2b3c4d5e6f"}, "kind": "tool_call", "action": "edit", "status": "ok"}
+```
+
+- 别名 = `HMAC-SHA256(key, "<kind>:<原值>")` 的前 12 位十六进制，加两字母类别前缀。
+- `key` 只存在于生成进程内，**不写入任何对象**；因此别名在同一包内可对账、跨包不可关联。
+- 无工具调用的事件 `tool` 为 `null`；不编造工具节点。
+
+### 3.3 脱敏前置于入账
+
+顺序固定为：**解析 → 归一 → 脱敏（别名化）→ 器官/矩阵判定 → 写包**。
+
+- 器官看到的是已别名化的记录，不得拿到原始路径/账号/密码/会话与工具 ID；
+- 不存在「先写入包、再打码」的通路；
+- 消息文本、路径、账号、密钥、邮箱、真实会话/工具节点原值**一律不入包**；
+- 允许保留：harness 名与版本、事件类型名、工具名、动作、状态、计数、时间戳、格式指纹；
+- `redaction.leak_check.passed` 必须为 `true`、`findings=0`，且这是发包必需条件，不是提示。
+
+## 4. trace-manifest
+
+| 字段 | 约束 |
+|---|---|
+| `source.kind` | 固定 `session-export` |
+| `source.harness` | `claude` / `codex`（**未知 harness 直接拒绝**） |
+| `source.harness_versions` | 导出内出现的 harness 版本集合（字符串数组） |
+| `source.format` | 固定 `jsonl` |
+| `source.bytes` / `source.sha256` | 源文件字节数与 sha256（**缺 sha 直接拒绝**） |
+| `source.read_only` / `unchanged_after_read` | 必须都为 `true` |
+| `reader.id` / `reader.version` / `reader.projections` | 读取器身份与三投影 |
+| `events.lines_total/parsed/blank/bad` | 行账：`parsed + blank + bad = total` |
+| `events.by_type` / `content_block_types` | 事件类型与内容块类型计数 |
+| `events.tool_use_blocks/tool_result_blocks/tool_pairs/tool_unpaired` | 工具配对账：`use - pairs = unpaired` |
+| `events.sessions` / `turns` / `time_range` | 会话数、轮次数、有戳事件的时间范围（无戳行按行号排序） |
+| `format_fingerprint` | `traceproof.fingerprint/1`：对**结构事实**（事件类型集合、内容块类型集合、顶层键集合、版本集合、消息包装）做 canonical JSON 后 sha256；不含任何值 |
+| `coverage.domains` | 固定 6 域：`conversation` / `tool-events` / `file-changes` / `test-runs` / `pipeline-runs` / `multi-agent`；每域 `complete` / `partial` / `not_applicable` |
+| `gaps[]` | 解析缺口：`code` / `count` / `detail`（detail 不得含原文） |
+| `integrity.digest` | manifest 去掉 `integrity` 后的 canonical JSON sha256 |
+
+`coverage.status`：六域全 `complete` 才是 `complete`，否则 `partial`。
+
+## 5. claims
+
+| 字段 | 约束 |
+|---|---|
+| `claim_id` | 唯一；ID 语法见 §9 |
+| `verb` | 只能是 5 个核心 verb 之一 |
+| `check` | 该 verb 的检查名（闭集见下表） |
+| `required` | 是否必需主张 |
+| `assertion_kind` | `presence` / `absence` / `state` |
+| `assertion` | 人读断言，已脱敏，1–400 字符 |
+| `expect` | 机器可读期望值（对象，至少一键） |
+| `evidence_expected` | `domain` + `kind`（`node`/`scope`）+ `min_nodes` |
+| `digest` | claims 去掉 `digest` 后的 canonical JSON sha256 |
+
+### 5.1 必需主张覆盖清单（5 个核心检查）
+
+| verb | check | 证据域 | 这条主张回答什么 |
+|---|---|---|---|
+| `rework-evidence` | `rework` | `file-changes` | 改了几轮、有没有重复造轮子 |
+| `session-replay` | `episode` | `test-runs` | 缺陷是否被修、同一测试是否转绿 |
+| `tool-ops-attribution` | `totals` | `tool-events` | 工具失败是否发生过、是否被处理 |
+| `agent-conflict` | `conflict` | `multi-agent` | 并行 agent 是否撞过同一文件 |
+| `pipeline-run` | `run` | `pipeline-runs` | 流水线是否真的跑完 |
+
+`coverage_policy.required_checks` 必须**恰好**是这 5 对，且每一对在 `claims[]` 里
+至少有一条 `required=true` 的主张。少一条即契约违约；不通过「少登记一条」缩小分母。
+
+## 6. evidence-bundle 与四态判定
+
+### 6.1 包结构
+
+- `status`：`draft` / `candidate` / `blocked`，**不提供 `final`**（终态只能由独立环境复核后另行产出）；
+- `raw_included`：必须 `false`（原始日志不进分享包）；
+- `timeline`：事件数组 + `event_count`；事件 ID 唯一；
+- `claims_matrix`：每条主张一行，覆盖 `claims[]` 全部且不多不少；
+- `coverage`：与 manifest 的六域一致，缺口只留 `code`/`count`；
+- `evidence_summary`：事件/工具/文件变更/测试/流水线计数 + 四态计数；
+- `limits`：使用限制（过程证据不等于最终工件质量证明等）；
+- `exit_code`：聚合退出码；
+- `digest`：bundle 去掉 `digest` 后的 canonical JSON sha256。
+
+### 6.2 四态判定
+
+| 结论 | 判定条件 | 证据要求 |
+|---|---|---|
+| `claim` | 已运行对应 verb，证据与断言一致 | 必须有 `evidence_ref` |
+| `refuted` | 已运行对应 verb，证据与断言相反 | **必须有 `evidence_ref`**（无节点/无窗口即契约违约） |
+| `inconclusive` | 已运行 verb，但证据域 `partial`/`not_applicable` 或节点不足 | 必须写明 `missing[]` |
+| `not_checked` | 该 verb 本case未运行（输入类缺失、基线不在包内等） | 必须写明 `missing[]` |
+
+`evidence_ref` 两型：
+
+- `{"kind":"node","event_id":"..."}`：必须指向时间线中真实存在的事件；
+- `{"kind":"scope","session":"...","turn_from":n,"turn_to":m}`：缺失型主张的覆盖窗口，
+  必须能对上包内会话与轮次，且对应证据域为 `complete`。
+
+**缺席不是无证据**：缺失型主张（如「没有返工」）只有在覆盖窗口完整时才能判 `claim`；
+覆盖不完整就降级 `inconclusive`，不得默认通过。
+
+### 6.3 聚合与状态一致性
+
+- 阻断 = `refuted` + 必需主张的 `inconclusive` / `not_checked`；
+- 有阻断 → `exit_code=1` 且 `status=blocked`；无阻断 → `exit_code=0`；
+- `evidence_summary.verdict_counts` 必须与矩阵逐项相等。
+
+## 7. bundle-verify
+
+| 字段 | 约束 |
+|---|---|
+| `input_declaration.raw_trace_present` | 复核方手上是否**真的有原始日志** |
+| `input_declaration.raw_trace_sha256` | 有则给 sha，无则 `null`；与 `raw_trace_present` 必须一致 |
+| `input_declaration.bundle_sha256` | `<case>.bundle.json` 文件字节的 sha256 |
+| `input_declaration.bundle_digest` | 必须等于 `bundle.digest` |
+| `scope` | `full_recompute` / `bundle_integrity_only` |
+| `recompute.full_recompute` | 与 `scope` 一致 |
+| `recompute.rebuilt` / `not_rebuilt` | 实际重建了什么、没重建什么（逐项写清） |
+| `recompute.trusted_bundle_results` | 必须 `false`：包内自述数字不被采信 |
+| `integrity` / `semantics` | 两个独立检查，各自 `status` 与 `first_divergence` |
+| `result` | `match` / `mismatch` / `incomplete` |
+
+规则：
+
+1. **拿不到原始日志 → 只能 `bundle_integrity_only`，不得宣称 `full_recompute`**；
+   `full_recompute=false`，`rebuilt` 只允许 `index` / `claim-matrix`。
+2. 有原始日志且确实重跑器官，才允许 `full_recompute=true`，并在 `rebuilt` 写明 `organs`。
+3. 完整性（文件字节、digest、事件 ID 唯一）与语义（矩阵、覆盖、脱敏政策）分开记录；
+   第一处分歧写进对应检查的 `first_divergence`。
+4. `result=match` 要求两项检查都是 `ok`；`exit_code` 跟随聚合规则（包本身被阻断则为 1）。
+
+## 8. 聚合退出码
+
+| 码 | 含义 |
+|---|---|
+| 0 | 完成，全部必需主张 `claim`，无阻断 |
+| 1 | 有 `refuted`，或必需主张 `inconclusive`/`not_checked`，或 verify 不一致 |
+| 2 | 输入不合法（缺文件、非法 JSON、缺声明键、未知 harness） |
+| 3 | 契约违约（无节点却 `refuted`、重复 ID、必需覆盖缺失、digest 不符、文件名/ID 违规） |
+
+这组码只用于 R2 聚合链路；**不改变**单器官 `traceproof check` 的 0/1/2/3 语义。
+
+## 9. 文件名与 ID
+
+- 文件名固定四类：`<case_id>.manifest.json` / `.claims.json` / `.bundle.json` / `.verify.json`；
+- `.staging/` 下用**同名**文件，发布时原样改名；暂存目录同样只允许这四类后缀；
+- 目录里出现其它后缀即违规（防止夹带原始日志或截图）；
+- 文件名**不含冒号**（Windows 数据流/驱动器歧义）；
+- `case_id` 是逻辑 ID，与文件名分离：`<case_id>.<suffix>.json`，不把路径塞进 ID；
+- `case_id` 及嵌套引用 ID 语法：`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`，
+  且不得是 Windows 保留设备名（`CON` / `PRN` / `AUX` / `NUL` / `COM1-9` / `LPT1-9`，
+  **任意大小写**）或「保留名 + 扩展名」（`CON.txt`、`LPT9.x`）。
+
+schema 里用字符类表达大小写不敏感（`[Cc][Oo][Nn]` 等），不依赖正则 flag：
+`CONTRACT-001` / `COM10` / `NULL_POINT` 正常通过，`CON` / `con` / `CON.txt` / `LPT9.x` 被拒。
+
+## 10. 与单器官的关系
+
+R2 聚合层**调用**器官，不复制规则：
+
+- `rework-evidence` / `session-replay` 吃 `records` 投影；
+- `tool-ops-attribution` 吃 `opslens-events` 投影；
+- `agent-conflict` 吃跨会话写入集合（多会话导出）；
+- `pipeline-run` 吃流水线运行事件。
+
+器官不负责发现日志、不各自脱敏、不评价模型好坏；缺适配的地方必须在 manifest 的
+`gaps[]` 与 bundle 的 `coverage.domains` 里显式写明，不得静默补零。
+
+## 11. 关联材料
+
+- 真实输入门实测：[`r2-session-gate.md`](r2-session-gate.md)
+- 器官三分与适配缺口：[`r2-organ-boundaries.md`](r2-organ-boundaries.md)
+- schema：`docs/schemas/trace-manifest.schema.json`、`claims.schema.json`、
+  `evidence-bundle.schema.json`、`bundle-verify.schema.json`
+- 合成 claims 样例：`samples/r2-contract/claims.example.json`（`synthetic=true`，不含真实事件）

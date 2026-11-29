@@ -18,6 +18,48 @@ DeepSeek Harness (dsh) 桌面端插件：在聊天输入框工具行加一枚「
 
 ---
 
+## R2 主体：Agent 工作过程举证包（目标契约，命令尚未实现）
+
+traceproof 的产品主体是**把 Agent「做了什么、改了几轮、哪些承诺没有证据」做成可脱敏分享、
+可独立复核的过程举证包**。差异化是对工作过程的主张覆盖与反证，**不是**对最终文件做缺陷验收
+（那是 `byteproof` 的双边工件验收）。
+
+R2.0 阶段只定义四对象契约与门，`case ingest` / `case prove` / `bundle build` /
+`bundle verify` 四条命令**尚未实现**；单器官 `traceproof check` 的契约不受影响。
+
+| 对象 | schema | 落盘 | 关键约束 |
+|---|---|---|---|
+| trace-manifest | `traceproof.r2.manifest/1` | `<case_id>.manifest.json` | 源 sha/字节、读取器、事件计数、格式指纹、解析缺口、六域覆盖 |
+| claims | `traceproof.r2.claims/1` | `<case_id>.claims.json` | 断言 + 对应 verb + 必需性 + 期望证据；必需主张覆盖 5 个核心检查 |
+| evidence-bundle | `traceproof.r2.bundle/1` | `<case_id>.bundle.json` | 统一时间线（别名节点）、主张矩阵四态、覆盖缺口、脱敏政策、包 digest |
+| bundle-verify | `traceproof.r2.verify/1` | `<case_id>.verify.json` | 输入声明、重建范围、第一处分歧、integrity 与语义分开 |
+
+三条红线：
+
+1. **脱敏前置**：别名化发生在入账之前；路径、账号、密钥、邮箱、消息文本、真实会话/工具节点
+   原值一律不入包，`raw_included=false`，leak check `findings=0` 是发包必需条件。
+2. **四态不混用**：`claim` / `refuted` / `inconclusive` / `not_checked` 分开；下 `refuted` 必须
+   带节点或完整覆盖窗口；缺证据本身是交付缺口，不默认通过。
+3. **不冒充实测**：无原始日志只能 `bundle_integrity_only`，不得宣称 `full_recompute`；
+   合成日志必须 `synthetic=true`；真实导出的工具路径能力留到 R2.2 验收。
+
+聚合退出码 `0`（完成）/ `1`（refuted、必需 inconclusive/not_checked、verify 不一致）/
+`2`（输入不合法）/ `3`（契约违约），**不改变**单器官 `check` 的 0/1/2/3。
+
+器官边界 **10 = 核心 5 / 可选 0 / 归档 5**，本阶段不退场、不删 waiver：
+`agent-conflict` / `rework-evidence` / `session-replay` / `tool-ops-attribution` /
+`pipeline-run` 为核心；其余 5 个归档件仍在 `list` 中。
+
+契约与实测：
+
+- [`docs/r2-traceproof-contract.md`](docs/r2-traceproof-contract.md)（四对象、四态、退出码、文件名/ID）
+- [`docs/r2-session-gate.md`](docs/r2-session-gate.md)（真实 Claude 导出只读实测、解析缺口、敏感负控）
+- [`docs/r2-organ-boundaries.md`](docs/r2-organ-boundaries.md)（5/0/5 与适配缺口）
+- `docs/schemas/*.schema.json`（四份 draft-07）
+- `samples/r2-contract/claims.example.json`（`synthetic=true`，不含真实事件）
+
+---
+
 ## traceproof（Stage 1 内核，与 dsh 插件并存）
 
 本仓正在收敛成 **traceproof**：取证账本引擎 —— 给定一组「主张」和一份会话痕迹，

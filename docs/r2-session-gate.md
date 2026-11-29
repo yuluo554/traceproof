@@ -1,0 +1,193 @@
+# R2.0 · 真实会话输入门（实测记录）
+
+> 本页记录 **真实 Claude Code 导出**的只读解析实测：源 hash/字节、事件计数、
+> 工具配对、未知/坏行、格式指纹、解析缺口，以及由真实事件派生的过程主张样例
+> 与脱敏负控。原始日志、真实会话/工具 ID、消息文本与本机路径**均不在仓库内**；
+> 本页只保留聚合数字与脱敏别名。
+
+## 1. 输入与只读副本
+
+| 项 | 值 |
+|---|---|
+| harness | Claude Code（`claude`），导出内版本 `2.1.280` |
+| 格式 | JSONL，每行一个 JSON 对象 |
+| 字节数 | `99001` |
+| sha256（读取前 = 读取后） | `904aafc7c1c1da3396a3d7029763ed6187cadc7b6481cc96c8c9c1f96523e0d1` |
+| 处理方式 | 复制到 `%TEMP%` 后只读解析；源文件未改，sha 复算一致 |
+| 入仓 | **0 字节**（原始导出、副本、消息文本与真实 ID 均未提交） |
+
+同目录第二份真实导出（作交叉核对，同样未入仓）：
+
+| 项 | 值 |
+|---|---|
+| 字节数 | `116870` |
+| sha256 | `82bc2a56c21fefe09c8d84da6d00fbc6f4e86e3a1e5a36b74ad6ff15a54892c1` |
+| 行数 / 坏行 | 26 / 0 |
+
+两份都是**失败会话**（API 错误中止，无工具调用）。这不是挑选结果，而是本机
+`~/.claude/projects` 下仅有的两个真实导出；见 §8 的边界声明。
+
+## 2. 读取器适配规则（`claude-jsonl` r2.0）
+
+| 导出 `type` | 时间线 `kind` | `action` | 说明 |
+|---|---|---|---|
+| `user`（`message.role=user`，无 `tool_result`） | `session` | `prompt` | 轮次起点；`turn` 自 1 递增 |
+| `assistant` | `session` | `assistant` / `assistant_error` | `isApiErrorMessage=true` 记 `error` |
+| `user`（含 `tool_result` 块） | `tool_result` | `tool_result` | 与 `tool_use.id` 配对 |
+| `system` | `system` | `system` / `system_error` | 重试与告警事件 |
+| `attachment` | `attachment` | `attachment` | 只记计数与别名，不解释载荷 |
+| `atis-latch` / `cost-state` / `last-prompt` / `queue-operation` | `control` | 同名 | 控制事件，不承载会话语义 |
+| 其它 | `unknown` | `unmapped` | 计入 `gaps.unmapped_event_type` |
+
+`records` 投影原样给 `rework-evidence` / `session-replay`（`seq` = 行号），
+但**先经别名化**：路径、会话 ID、工具 ID 在进入器官前已替换，器官不会看到原值。
+
+## 3. 事件统计（实测）
+
+主样本（`99001` B）：
+
+| 计数项 | 值 |
+|---|---:|
+| 总行数 | 31 |
+| 空行 | 0 |
+| 坏行（JSON 解析失败/非对象） | 0 |
+| 事件类型 | `assistant` 1、`atis-latch` 2、`attachment` 12、`cost-state` 1、`last-prompt` 2、`queue-operation` 2、`system` 10、`user` 1 |
+| 内容块类型 | `text` 1 |
+| `tool_use` 块 | **0** |
+| `tool_result` 块 | **0** |
+| 配对 / 未配对工具调用 | 0 / 0 |
+| 会话数 / 轮次数 | 1 / 1 |
+| 时间范围 | `2026-10-31T08:09:29.112Z` → `2026-10-31T08:12:31.298Z` |
+| 格式指纹 | `sha256:226bfa2ccbc0bc5cd36dfcfba287cee9045a34b9e7799aabc685a53e6fc86f1d` |
+
+格式指纹算法（`traceproof.fingerprint/1`）：对
+`{harness, event_types, content_block_types, top_level_keys, versions, message_envelope}`
+做 canonical JSON（键排序、无多余空白）后取 sha256。只含**结构名**，不含任何值。
+
+第二份真实导出对照：26 行，`tool_use` 0 / `tool_result` 0，
+事件类型 `atis-latch` 2、`attachment` 12、`last-prompt` 1、`queue-operation` 2、
+`system` 8、`user` 1，坏行 0。结论一致：格式可解析、无工具事件。
+
+## 4. 解析缺口（manifest `gaps[]` 原文口径）
+
+| code | count | 说明 |
+|---|---:|---|
+| `unmapped_event_type` | 7 | 4 类控制事件映射为 `control`，不承载会话语义 |
+| `missing_timestamp` | 5 | 无 `timestamp` 的行按行号排序，时间范围只覆盖有戳事件 |
+| `attachment_not_interpreted` | 12 | 附件只记事件数与别名，不解释载荷 |
+| `assistant_api_error` | 1 | 会话以 API 错误结束，不产生可交付过程 |
+| `no_tool_events` | 1 | 导出无任何 `tool_use`/`tool_result`，工具与文件变更域为空 |
+
+这些缺口进入 manifest，也进入 bundle 的 `coverage.domains`：
+`pipeline-runs` 标 `not_applicable`（Claude 导出没有 `pipeline-run/*` 事件类），
+其余五域 `complete`，因此 `coverage.status=partial`。
+
+## 5. 由真实事件派生的过程主张（临时样例，`%TEMP%`）
+
+样例 `case_id` = `tp-r2-real-fcef815e`，由源 sha 加固定盐派生；
+会话/事件/窗口一律是 HMAC 别名（`se-…` / `ev-…`），**不含原始节点值**。
+样本只存在于 `%TEMP%`，不提交；下表是它的脱敏摘要。
+
+| claim | 假设（交付方声明） | 实际（真实事件） | 结论 |
+|---|---|---|---|
+| `failure-handled` | 存在工具调用与结果配对（失败已处理） | 0 次工具调用、0 对 | **`refuted`** |
+| `no-rework` | 没有对任何文件写入/编辑 | 0 条文件变更事件 | **`claim`** |
+| `no-cross-agent-conflict` | 无跨工作区同文件冲突 | 1 会话、0 次写入 | **`claim`** |
+| `pipeline-green` | 流水线运行 `completed` | 导出无 `pipeline-run` 事件类 | **`inconclusive`** |
+| `fixed-and-green` | 已修复且同一测试转绿 | 无测试运行事件、包内无修复前镜像 | **`not_checked`** |
+
+四态各至少出现一次：`claim` 2 / `refuted` 1 / `inconclusive` 1 / `not_checked` 1；
+聚合 `exit_code=1`，bundle `status=blocked`。
+
+- `refuted` 的证据是**完整覆盖窗口**（`scope`：会话别名 + `turn 0..1`）上的缺席，
+  不是「没有节点」——无节点/无窗口的 `refuted` 会被 schema 之外的语义检查拒绝（负例 07）。
+- `not_checked` 与 `inconclusive` 必须带 `missing[]`：
+  前者是「本 case 没跑这个 verb」，后者是「跑了但证据域不可判定」，两者不混用。
+- 该样本证明的是**契约与真实格式适配**：真实导出的计数、指纹、缺口、四态矩阵
+  能闭合；不证明工具路径已被真实输入跑通（见 §8）。
+
+## 6. 敏感负控
+
+在临时目录对同一份 bundle 做三组动作（发布样本本身从未被修改）：
+
+| 步骤 | 结果 |
+|---|---|
+| 干净样本（4 个对象） | `LEAK_CHECK_PASS (findings=0)`；对 42 个真实敏感值（会话 ID、UUID、工具 ID、cwd、分支、消息文本）零命中 |
+| 注入邮箱 + Windows 绝对路径 + `sk-` 密钥形态 | `LEAK_CHECK_FAIL (findings=3)`：`email` 1 / `abs_path_win` 1 / `secret_sk` 1 |
+| 清理注入副本后重跑 | `LEAK_CHECK_PASS (findings=0)` |
+
+泄漏检查覆盖的类：邮箱、Windows/POSIX 绝对路径、密钥形态（`sk-` / `ghp_` / `AKIA` /
+`xox*-` / PEM / `api_key=` 赋值）、UUID，以及**真实值包含检查**（从原始导出收集的
+会话/工具/路径/文本值不得在四个对象中出现）。检查器只输出类别与计数，不回显命中值。
+
+`raw_included=false` 与 `leak_check.passed=true` 是发包必需条件；schema 用 `const`
+把两者钉死，语义检查再复核 digest 与真实值零命中。
+
+## 7. schema / 正例 / 负例 / 文件名（实测原文）
+
+工具：`jsonschema 4.26.0`（draft-07），临时脚本在 `%TEMP%`，未入产品测试。
+
+```text
+schema manifest draft-07 OK
+schema claims   draft-07 OK
+schema bundle   draft-07 OK
+schema verify   draft-07 OK
+positive manifest : VALID
+positive claims   : VALID
+positive bundle   : VALID
+positive verify   : VALID
+sample claims.example.json: VALID
+semantic manifest : OK
+semantic claims   : OK
+semantic bundle   : OK
+semantic verify   : OK
+negative 01 manifest missing source sha256             REJECTED (schema: 'sha256' is a required property)
+negative 02 manifest unknown harness                   REJECTED (schema: 'gemini' is not one of ['claude', 'codex'])
+negative 03 bundle duplicate event_id                  REJECTED (semantic: duplicate event_id)
+negative 04 bundle event missing node turn             REJECTED (schema: 'turn' is a required property)
+negative 05 claims duplicate claim_id                  REJECTED (semantic: duplicate claim_id)
+negative 06 claims required claim without verb         REJECTED (schema: 'verb' is a required property)
+negative 07 bundle refuted row without node            REJECTED (semantic: row failure-handled has no evidence node)
+negative 08 bundle digest mismatch                     REJECTED (semantic: bundle digest mismatch)
+negative 09 bundle raw_included true                   REJECTED (schema: False was expected)
+negative 10 bundle status final                        REJECTED (schema: 'final' is not one of ['draft', 'candidate', 'blocked'])
+negative 11 verify trusts bundle results               REJECTED (schema: False was expected)
+negative 12 claims case_id CON                         REJECTED (schema: 'CON' should not be valid under {'pattern': ...})
+negatives: 12/12 rejected
+filename no colon: PASS
+filename four suffixes / one basename: PASS
+filename same basename: PASS
+filename staging mirrors published names: PASS
+directory whitelist clean dir: PASS
+directory whitelist catches evil.txt: PASS
+directory whitelist restored: PASS
+reserved-name harmless: CONTRACT-001/COM10/NULL_POINT -> ACCEPT
+reserved-name blocked: CON/con/PrN/aUx/NUL/COM1/com9/LPT1/lpt9/CON.txt/LPT9.x -> REJECT
+reserved-name extra guards: PASS
+schema draft-07 checks: 4/4 OK
+positive schema: 4/4 VALID
+positive semantic: 4/4 OK
+filename checks: 4/4 pass
+RESULT: ALL CHECKS PASSED
+```
+
+语义检查（独立于 schema）逐项覆盖：manifest 行账与六域完备、claims 必需覆盖与
+verb↔域一致、bundle digest/事件 ID 唯一/矩阵与 claims 对齐/四态计数/`scope` 可解析/
+状态与退出码一致、verify 的 `bundle_digest` 与文件 sha 复算、无原始日志时不得宣称
+`full_recompute`。
+
+## 8. 已知边界与 R2.2 硬门
+
+1. **本机真实导出没有工具事件**：两份都是 API 失败会话，`tool_use`/`tool_result` 均为 0。
+   因此「工具调用配对、文件变更、测试运行」三条真实路径**未被真实输入跑通**，
+   只被 schema/语义规则与合成样例覆盖。不得据此声称 R2.2 已完成。
+2. **本阶段只证契约 + 格式适配**：事件计数、类型映射、坏行/未知行、指纹、
+   缺口与四态矩阵在真实导出上闭合；`case ingest/prove/build/verify` 仍是目标契约。
+3. **R2.2 硬门（不变）**：产品实现必须能用**真实 Claude 或 Codex 导出**重跑，
+   跨会话排序、删除/修改事件被检出、脱敏后仍可定位；若只能读合成 JSON，则停止扩张
+   并提交归档建议。R2.0 不预支该结论。
+4. **verify 只有 `bundle_integrity_only`**：真实样本的 verify 声明
+   `raw_trace_present=false`，因此 `full_recompute=false`。`full_recompute` 路径
+   （有原始日志、真正重跑器官）留到 R2.2 用第二环境实测。
+5. **样本对象不入仓**：manifest/claims/bundle/verify 的真实派生件只在 `%TEMP%`；
+   仓库只保留 schema、契约文档、器官边界与合成 claims 样例。

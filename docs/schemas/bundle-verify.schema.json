@@ -1,0 +1,103 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/yuluo554/traceproof/docs/schemas/bundle-verify.schema.json",
+  "title": "traceproof R2 bundle-verify",
+  "description": "第三方复核：输入声明（原始日志是否在手）、重建/重跑范围、第一处分歧、包 digest。integrity 与 semantics 分开记录；不采信包内自述数字。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "case_id",
+    "synthetic",
+    "input_declaration",
+    "scope",
+    "recompute",
+    "integrity",
+    "semantics",
+    "result",
+    "exit_code",
+    "notes"
+  ],
+  "properties": {
+    "schema": { "const": "traceproof.r2.verify/1" },
+    "case_id": { "$ref": "#/definitions/id" },
+    "synthetic": { "type": "boolean" },
+    "input_declaration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["raw_trace_present", "raw_trace_sha256", "bundle_sha256", "bundle_digest"],
+      "properties": {
+        "raw_trace_present": { "type": "boolean" },
+        "raw_trace_sha256": {
+          "oneOf": [
+            { "$ref": "#/definitions/sha256" },
+            { "type": "null" }
+          ]
+        },
+        "bundle_sha256": { "$ref": "#/definitions/sha256" },
+        "bundle_digest": { "$ref": "#/definitions/digest" }
+      }
+    },
+    "scope": { "enum": ["full_recompute", "bundle_integrity_only"] },
+    "recompute": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["full_recompute", "rebuilt", "not_rebuilt", "trusted_bundle_results"],
+      "properties": {
+        "full_recompute": { "type": "boolean" },
+        "rebuilt": {
+          "type": "array",
+          "items": { "enum": ["index", "claim-matrix", "organs", "timeline", "redaction"] }
+        },
+        "not_rebuilt": {
+          "type": "array",
+          "items": { "enum": ["index", "claim-matrix", "organs", "timeline", "redaction"] }
+        },
+        "trusted_bundle_results": { "const": false }
+      }
+    },
+    "integrity": { "$ref": "#/definitions/check" },
+    "semantics": { "$ref": "#/definitions/check" },
+    "result": { "enum": ["match", "mismatch", "incomplete"] },
+    "exit_code": { "enum": [0, 1, 2, 3] },
+    "notes": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1, "maxLength": 200 }
+    }
+  },
+  "definitions": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+      "not": {
+        "pattern": "^([Cc][Oo][Nn]|[Pp][Rr][Nn]|[Aa][Uu][Xx]|[Nn][Uu][Ll]|[Cc][Oo][Mm][1-9]|[Ll][Pp][Tt][1-9])(\\..*)?$"
+      }
+    },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "divergence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "expected", "actual"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "expected": { "type": "string", "maxLength": 200 },
+        "actual": { "type": "string", "maxLength": 200 }
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "first_divergence"],
+      "properties": {
+        "status": { "enum": ["ok", "mismatch", "not_checked"] },
+        "first_divergence": {
+          "oneOf": [
+            { "$ref": "#/definitions/divergence" },
+            { "type": "null" }
+          ]
+        }
+      }
+    }
+  }
+}

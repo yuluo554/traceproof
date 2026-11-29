@@ -1,0 +1,200 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/yuluo554/traceproof/docs/schemas/trace-manifest.schema.json",
+  "title": "traceproof R2 trace-manifest",
+  "description": "会话导出的来源身份、读取器、事件计数、格式指纹、解析缺口与完整性。不含原文、路径、账号或真实节点 ID。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "case_id",
+    "synthetic",
+    "source",
+    "reader",
+    "events",
+    "format_fingerprint",
+    "coverage",
+    "gaps",
+    "integrity"
+  ],
+  "properties": {
+    "schema": { "const": "traceproof.r2.manifest/1" },
+    "case_id": { "$ref": "#/definitions/id" },
+    "synthetic": { "type": "boolean" },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "harness",
+        "harness_versions",
+        "format",
+        "bytes",
+        "sha256",
+        "read_only",
+        "unchanged_after_read"
+      ],
+      "properties": {
+        "kind": { "const": "session-export" },
+        "harness": { "enum": ["claude", "codex"] },
+        "harness_versions": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 40 }
+        },
+        "format": { "const": "jsonl" },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "sha256": { "$ref": "#/definitions/sha256" },
+        "read_only": { "const": true },
+        "unchanged_after_read": { "const": true }
+      }
+    },
+    "reader": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "version", "projections"],
+      "properties": {
+        "id": { "enum": ["claude-jsonl", "codex-jsonl"] },
+        "version": { "type": "string", "pattern": "^r2\\.[0-9]+$" },
+        "projections": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["timeline", "records", "opslens-events"] }
+        }
+      }
+    },
+    "events": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lines_total",
+        "lines_parsed",
+        "lines_blank",
+        "lines_bad",
+        "by_type",
+        "content_block_types",
+        "tool_use_blocks",
+        "tool_result_blocks",
+        "tool_pairs",
+        "tool_unpaired",
+        "sessions",
+        "turns",
+        "time_range"
+      ],
+      "properties": {
+        "lines_total": { "type": "integer", "minimum": 0 },
+        "lines_parsed": { "type": "integer", "minimum": 0 },
+        "lines_blank": { "type": "integer", "minimum": 0 },
+        "lines_bad": { "type": "integer", "minimum": 0 },
+        "by_type": {
+          "type": "object",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9-]*$" },
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        },
+        "content_block_types": {
+          "type": "object",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9-]*$" },
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        },
+        "tool_use_blocks": { "type": "integer", "minimum": 0 },
+        "tool_result_blocks": { "type": "integer", "minimum": 0 },
+        "tool_pairs": { "type": "integer", "minimum": 0 },
+        "tool_unpaired": { "type": "integer", "minimum": 0 },
+        "sessions": { "type": "integer", "minimum": 0 },
+        "turns": { "type": "integer", "minimum": 0 },
+        "time_range": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["start", "end"],
+              "properties": {
+                "start": { "$ref": "#/definitions/isoTime" },
+                "end": { "$ref": "#/definitions/isoTime" }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "format_fingerprint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["algorithm", "value"],
+      "properties": {
+        "algorithm": { "const": "traceproof.fingerprint/1" },
+        "value": { "$ref": "#/definitions/digest" }
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "domains"],
+      "properties": {
+        "status": { "enum": ["complete", "partial"] },
+        "domains": {
+          "type": "array",
+          "minItems": 6,
+          "maxItems": 6,
+          "items": { "$ref": "#/definitions/domain" }
+        }
+      }
+    },
+    "gaps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "count", "detail"],
+        "properties": {
+          "code": { "type": "string", "pattern": "^[a-z][a-z0-9_-]*$" },
+          "count": { "type": "integer", "minimum": 0 },
+          "detail": { "type": "string", "minLength": 1, "maxLength": 300 }
+        }
+      }
+    },
+    "integrity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["digest"],
+      "properties": {
+        "digest": { "$ref": "#/definitions/digest" }
+      }
+    }
+  },
+  "definitions": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+      "not": {
+        "pattern": "^([Cc][Oo][Nn]|[Pp][Rr][Nn]|[Aa][Uu][Xx]|[Nn][Uu][Ll]|[Cc][Oo][Mm][1-9]|[Ll][Pp][Tt][1-9])(\\..*)?$"
+      }
+    },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "isoTime": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
+    },
+    "domain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "status", "observed"],
+      "properties": {
+        "id": {
+          "enum": [
+            "conversation",
+            "tool-events",
+            "file-changes",
+            "test-runs",
+            "pipeline-runs",
+            "multi-agent"
+          ]
+        },
+        "status": { "enum": ["complete", "partial", "not_applicable"] },
+        "observed": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}
