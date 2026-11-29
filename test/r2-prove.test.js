@@ -23,8 +23,10 @@ import {
   SAMPLE_JSONL,
   captureMain,
   rehashClaims,
+  runtimeSensitiveSampleText,
   sampleBytes,
   sampleClaims,
+  sensitiveValues,
   tempDir,
   writeJson,
   writeText,
@@ -365,19 +367,24 @@ test('prove: 输入或 claims 缺失 -> 2', async () => {
   assert.equal(missingClaims.code, 2)
 })
 
-test('prove: --json 输出不含任何合成敏感原值', async () => {
+test('prove: --json 输出不含运行时拼出的合成敏感原值', async () => {
   const dir = tempDir('r2-prove-leak-')
-  const { stdout } = await prove(SAMPLE_JSONL, CLAIMS_JSON, join(dir, 'out'))
+  const input = join(dir, 'sensitive.jsonl')
+  const text = runtimeSensitiveSampleText()
+  writeText(input, text)
+  const { stdout } = await prove(input, CLAIMS_JSON, join(dir, 'out'))
+  const { email, absPath, posixPath, secret } = sensitiveValues()
   for (const raw of [
-    'qa.bot@example.com',
-    'C:\\Users\\r2-user',
-    'sk-fakeR2NegativeControl000000000000',
+    email,
+    absPath,
+    posixPath,
+    secret,
     'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
     'toolu_01FakeEditR2a',
   ]) {
     assert.equal(stdout.includes(raw), false, raw)
   }
-  const ingest = ingestBytes(sampleBytes(), SAMPLE_CASE_ID, true, new Aliaser(ALIAS_KEY))
+  const ingest = ingestBytes(Buffer.from(text), SAMPLE_CASE_ID, true, new Aliaser(ALIAS_KEY))
   assert.equal(scanLeaks(stdout, ingest.raw_values).findings, 0)
 })
 

@@ -25,8 +25,9 @@ import {
   claudeToolUse,
   claudeUser,
   lines,
-  readOnlySessionLines,
+  runtimeSensitiveSampleText,
   sampleBytes,
+  sensitiveValues,
   tempDir,
   writeJson,
   writeText,
@@ -163,21 +164,38 @@ test('ingest: 输入只读，读取前后 sha/字节不变', () => {
   assert.equal(statSync(SAMPLE_JSONL).size, before.length)
 })
 
-test('ingest: 假 email / 绝对路径 / 密钥原值在 manifest 与 timeline 中零出现', () => {
-  const result = ingestBytes(sampleBytes(), SAMPLE_CASE_ID, true, new Aliaser(ALIAS_KEY))
+test('ingest: 运行时拼出的 email / 绝对路径 / 密钥原值在 manifest 与 timeline 中零出现', () => {
+  const { email, absPath, posixPath, secret } = sensitiveValues()
+  const content = lines(
+    claudeBase({
+      cwd: absPath,
+      message: {
+        role: 'user',
+        content: `bug: contact ${email}; file ${absPath}; unix ${posixPath}; token ${secret}`,
+      },
+    }),
+    claudeToolUse('Read', 'toolu_runtime_read', { file_path: `${absPath}/src/calc.ts` }, {
+      uuid: '22222222-3333-4444-8555-666666666666',
+    }),
+    claudeToolResult('toolu_runtime_read', 'file content', false, {
+      timestamp: '2026-11-29T00:00:03.000Z',
+      uuid: '33333333-4444-4555-8666-777777777777',
+    }),
+  )
+  const result = ingestBytes(Buffer.from(content), 'c-runtime-sensitive', true, new Aliaser(ALIAS_KEY))
   const output = `${JSON.stringify(result.manifest)}\n${JSON.stringify(result.timeline)}`
-  for (const raw of [
-    'qa.bot@example.com',
-    'C:\\Users\\r2-user\\workspace\\demo',
-    'C:\\Users\\r2-user\\workspace\\demo\\src\\calc.ts',
-    'sk-fakeR2NegativeControl000000000000',
-    'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
-    'toolu_01FakeEditR2a',
-  ]) {
+  for (const raw of [email, absPath, posixPath, secret]) {
     assert.equal(output.includes(raw), false, `原始值泄漏：${raw}`)
   }
   assert.deepEqual(scanManifest(result.manifest, result.raw_values).findings, 0)
-  assert.deepEqual(scanLeaks(JSON.stringify(result.timeline), result.raw_values).findings, 0)
+  assert.deepEqual(scanLeaks(output, result.raw_values).findings, 0)
+  const recordsText = JSON.stringify(result.records)
+  for (const raw of [email, absPath, posixPath, secret]) {
+    assert.equal(recordsText.includes(raw), false, `records 原始值泄漏：${raw}`)
+  }
+  assert.ok(recordsText.includes('em-'))
+  assert.ok(recordsText.includes('fi-'))
+  assert.ok(recordsText.includes('sc-'))
 })
 
 test('ingest: 同一 key 别名可对账；不同 key 跨包不可关联且 manifest 一致', () => {
@@ -339,7 +357,7 @@ test('ingest: Codex JSONL 容器可识别并完成工具配对', () => {
         id: 'sess-codex-1',
         cli_version: '0.50.0',
         timestamp: '2026-11-29T00:00:01.000Z',
-        cwd: '/home/r2/demo',
+        cwd: 'workspace/demo',
       },
     },
     {
@@ -429,10 +447,11 @@ test('ingest: 暂存文件与最终文件同名（四类后缀规则）', async 
 })
 
 test('ingest: 账号/邮箱字段按键名别名化，原值不进 records', () => {
+  const { email, account } = sensitiveValues()
   const content = lines(
     claudeBase({
-      account: 'r2-user',
-      email: 'qa.bot@example.com',
+      account,
+      email,
       message: { role: 'user', content: 'hello' },
     }),
   )
@@ -440,28 +459,36 @@ test('ingest: 账号/邮箱字段按键名别名化，原值不进 records', () 
   const record = result.records[0]
   assert.match(String(record.account), /^ac-[0-9a-f]{12}$/)
   assert.match(String(record.email), /^em-[0-9a-f]{12}$/)
-  assert.equal(JSON.stringify(record).includes('r2-user'), false)
-  assert.equal(JSON.stringify(record).includes('qa.bot@example.com'), false)
+  assert.equal(JSON.stringify(record).includes(account), false)
+  assert.equal(JSON.stringify(record).includes(email), false)
 })
 
 test('ingest: 泄漏扫描器对 email / 绝对路径 / sk- 形态有正检能力', () => {
-  const report = scanLeaks(
-    'mail qa.bot@example.com path C:\\Users\\r2-user\\demo hidden sk-fakeR2NegativeControl000000000000',
-  )
-  assert.ok(report.findings >= 3)
+  const { email, absPath, posixPath, secret } = sensitiveValues()
+  const report = scanLeaks(`mail ${email} path ${absPath} unix ${posixPath} hidden ${secret}`)
+  assert.ok(report.findings >= 4)
   assert.equal(report.categories.email, 1)
   assert.ok((report.categories.abs_path_win ?? 0) >= 1)
+  assert.ok((report.categories.abs_path_posix ?? 0) >= 1)
   assert.equal(report.categories.secret_sk, 1)
-  assert.equal(JSON.stringify(report).includes('qa.bot@example.com'), false)
+  assert.equal(JSON.stringify(report).includes(email), false)
 })
 
-test('ingest: 假 email 原文不会借由 records 进入任何一个输出对象', () => {
-  const result = ingestBytes(sampleBytes(), SAMPLE_CASE_ID, true, new Aliaser(ALIAS_KEY))
+test('ingest: 入仓样例的运行时负控值不借由 records 进入任何输出对象', () => {
+  const { email, absPath, secret } = sensitiveValues()
+  const result = ingestBytes(
+    Buffer.from(runtimeSensitiveSampleText()),
+    SAMPLE_CASE_ID,
+    true,
+    new Aliaser(ALIAS_KEY),
+  )
   const recordsText = JSON.stringify(result.records)
-  assert.equal(recordsText.includes('qa.bot@example.com'), false)
-  assert.equal(recordsText.includes('sk-fakeR2NegativeControl000000000000'), false)
-  assert.equal(recordsText.includes('C:\\Users\\r2-user'), false)
+  for (const raw of [email, absPath, secret]) {
+    assert.equal(recordsText.includes(raw), false, `records 原始值泄漏：${raw}`)
+  }
+  assert.ok(recordsText.includes('em-'))
   assert.ok(recordsText.includes('fi-'))
+  assert.ok(recordsText.includes('sc-'))
 })
 
 test('ingest: --json 输出 manifest 本身且不含绝对路径', async () => {

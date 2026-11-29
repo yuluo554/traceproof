@@ -67,7 +67,7 @@ $ traceproof case prove --input samples/r2-contract/session.synthetic.jsonl \
 - [`docs/r2-organ-boundaries.md`](docs/r2-organ-boundaries.md)（5/0/5 与适配缺口）
 - `docs/schemas/*.schema.json`（四份 draft-07）
 - `samples/r2-contract/claims.example.json`（`synthetic=true`，不含真实事件）
-- `samples/r2-contract/session.synthetic.jsonl`（`synthetic=true`，含假 email/路径/密钥负控值）
+- `samples/r2-contract/session.synthetic.jsonl`（`synthetic=true`，敏感形态用 `<EMAIL>` / `<ABS_PATH>` / `<SECRET>` 惰性占位符；负控值在测试运行时构造）
 
 ---
 

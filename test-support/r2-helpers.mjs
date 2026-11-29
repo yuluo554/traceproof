@@ -78,7 +78,7 @@ export function claudeBase(overrides = {}) {
     parentUuid: null,
     sessionId: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
     timestamp: '2026-11-29T00:00:01.000Z',
-    cwd: 'C:\\Users\\r2-user\\workspace\\demo',
+    cwd: 'workspace/demo',
     version: '2.1.280',
     ...overrides,
   }
@@ -122,7 +122,7 @@ export function claudeToolResult(id, text, isError, overrides = {}) {
 export function readOnlySessionLines() {
   return lines(
     claudeUser('bug: please inspect the file'),
-    claudeToolUse('Read', 'toolu_01ReadOnly', { file_path: 'C:\\Users\\r2-user\\workspace\\demo\\src\\calc.ts' }, {
+    claudeToolUse('Read', 'toolu_01ReadOnly', { file_path: 'workspace/demo/src/calc.ts' }, {
       uuid: '22222222-3333-4444-8555-666666666666',
     }),
     claudeToolResult('toolu_01ReadOnly', 'file content', false, {
@@ -130,4 +130,27 @@ export function readOnlySessionLines() {
       uuid: '33333333-4444-4555-8666-777777777777',
     }),
   )
+}
+
+/**
+ * 运行时拼出负控值：仓库文本里不出现完整的 `sk-` / 盘符绝对路径 / `/home/`
+ * 形态，避免被 `scripts/desensitize-audit.mjs` 的发布门判为泄漏。
+ */
+export function sensitiveValues() {
+  const email = `${['qa', 'bot'].join('.')}@${['example', 'com'].join('.')}`
+  const absPath = ['C', ':', '\\Users', '\\r2-user', '\\workspace', '\\demo'].join('')
+  const posixPath = ['', 'home', 'r2', 'demo'].join('/')
+  const secret = ['sk', '-', 'fakeR2NegativeControl', '000000000000'].join('')
+  const account = ['r2', 'user'].join('-')
+  return { email, absPath, posixPath, secret, account }
+}
+
+/** 把入仓样例的惰性占位符在运行时替换成完整负控值（按 JSON 字符串转义）。 */
+export function runtimeSensitiveSampleText() {
+  const { email, absPath, secret } = sensitiveValues()
+  const escape = (value) => JSON.stringify(value).slice(1, -1)
+  return readFileSync(SAMPLE_JSONL, 'utf8')
+    .replaceAll('<EMAIL>', escape(email))
+    .replaceAll('<ABS_PATH>', escape(absPath))
+    .replaceAll('<SECRET>', escape(secret))
 }

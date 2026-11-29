@@ -17,7 +17,8 @@
 | `bundle verify` | 未实现（R2.1b） | 不在 R2.1a 范围 |
 
 R2.1a 的输入是合成日志 `samples/r2-contract/session.synthetic.jsonl`
-（`synthetic=true`，含假 email/绝对路径/密钥负控值）；**真实日志不入仓**。
+（`synthetic=true`，敏感形态用 `<EMAIL>` / `<ABS_PATH>` / `<SECRET>` 惰性占位符，
+负控值由测试运行时拼出）；**真实日志不入仓**。
 `agent-conflict` / `pipeline-run` 不在 prove 的三个 verb 内，对应主张必须是
 `not_checked` 并写明 `missing[]`，不得用「本会话 0 写入」改写成长缺结论。
 
@@ -269,8 +270,9 @@ R2 聚合层**调用**器官，不复制规则：
 4. **缺席型 claim 的覆盖门**：`rework` / `episode` / `totals` 的缺席型主张要求
    对应六域为 `complete`；覆盖不完整（含无工具事件导致的 `not_applicable`）时
    必须 `inconclusive` + `missing[]`，不得默认通过。
-5. **脱敏负控**：合成样本内的假 email、Windows 绝对路径、`sk-` 形态密钥原值
-   在 manifest / prove 输出 / timeline 中零出现；泄漏检查 `findings=0` 才发布。
+5. **脱敏负控**：合成样本的敏感形态用惰性占位符；测试在运行时拼出假 email、
+   Windows/POSIX 绝对路径、`sk-` 形态密钥并注入临时输入，验证 manifest / prove 输出 /
+   timeline 中零出现；泄漏检查 `findings=0` 才发布。
    别名 key 不进任何对象，同 key 可对账、不同 key 跨包不可关联。
 6. **不改单器官判定**：R2.1a 未改任何 verb 的 `evaluate`、`traceproof check`
    语义或十器官清单。
