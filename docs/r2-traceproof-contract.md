@@ -1,26 +1,31 @@
-# traceproof R2 · 过程举证包契约（R2.0，R2.1a 实现 ingest/prove）
+# traceproof R2 · 过程举证包契约（R2.0，R2.1a 实现 ingest/prove，R2.1b 实现 bundle）
 
 > 本页是 R2 过程举证包的契约。R2.0 定义四对象、脱敏前置、四态判定、聚合退出码
 > 与文件名规则，并用一份真实会话导出证明格式适配可行。**R2.1a 已实现
-> `case ingest` 与 `case prove`**（合成日志 + 三个核心 verb）；
-> `bundle build` / `bundle verify` 属 R2.1b，尚未实现。
+> `case ingest` 与 `case prove`**（合成日志 + 三个核心 verb）；**R2.1b 已实现
+> `bundle build` 与 `bundle verify`**（合成自检；真实日志第三方复核属 R2.2）。
 > 单器官 `traceproof check <slug>` 的契约（账本三态、痕迹节点、退出码 0/1/2/3）
 > 不受本页影响，仍以 [`traceproof.md`](traceproof.md) 为准。
 
-## 0. R2.1a 实现状态
+## 0. 实现状态
 
 | 命令 | 状态 | 说明 |
 |---|---|---|
-| `case ingest` | **已实现** | 只读 JSONL；harness `claude`/`codex`；三投影同源；别名前置于入账；`.staging` 校验后发布 `<case_id>.manifest.json` |
-| `case prove` | **已实现** | claims schema/digest/必需 5 对；运行 `rework-evidence` / `session-replay` / `tool-ops-attribution`；矩阵只到 stdout/`--json`；落盘只允许 manifest |
-| `bundle build` | 未实现（R2.1b） | 不在 R2.1a 范围 |
-| `bundle verify` | 未实现（R2.1b） | 不在 R2.1a 范围 |
+| `case ingest` | **已实现**（R2.1a） | 只读 JSONL；harness `claude`/`codex`；三投影同源；别名前置于入账；`.staging` 校验后发布 `<case_id>.manifest.json` |
+| `case prove` | **已实现**（R2.1a） | claims schema/digest/必需 5 对；运行 `rework-evidence` / `session-replay` / `tool-ops-attribution`；矩阵只到 stdout/`--json`；落盘只允许 manifest |
+| `bundle build` | **已实现**（R2.1b） | 复用 ingest/prove 的同一读取与器官执行；组装 evidence-bundle；先 `.staging` 后发布；blocked 不写成 candidate |
+| `bundle verify` | **已实现**（R2.1b） | integrity 与 semantics 分开；无 raw/claims 只能 `bundle_integrity_only`；`full_recompute` 仅合成自检 |
 
 R2.1a 的输入是合成日志 `samples/r2-contract/session.synthetic.jsonl`
 （`synthetic=true`，敏感形态用 `<EMAIL>` / `<ABS_PATH>` / `<SECRET>` 惰性占位符，
 负控值由测试运行时拼出）；**真实日志不入仓**。
-`agent-conflict` / `pipeline-run` 不在 prove 的三个 verb 内，对应主张必须是
+`agent-conflict` / `pipeline-run` 不在 prove/bundle 的三个 verb 内，对应主张必须是
 `not_checked` 并写明 `missing[]`，不得用「本会话 0 写入」改写成长缺结论。
+
+R2.1b 另加 `samples/r2-contract/claims.connected.json`：**3/5 合成自检**样本，
+只在 `--synthetic` 下被 bundle build 接受，用于打通 candidate/exit0 路径；
+其 bundle `limits` 明示「不是交付用 claims，不得据此缩小交付分母」。交付 claims
+（`synthetic=false`）仍必须恰好覆盖 5 对。
 
 ## 1. 一句话与边界
 
@@ -253,7 +258,8 @@ R2 聚合层**调用**器官，不复制规则：
 - 器官三分与适配缺口：[`r2-organ-boundaries.md`](r2-organ-boundaries.md)
 - schema：`docs/schemas/trace-manifest.schema.json`、`claims.schema.json`、
   `evidence-bundle.schema.json`、`bundle-verify.schema.json`
-- 合成 claims 样例：`samples/r2-contract/claims.example.json`（`synthetic=true`，不含真实事件）
+- 合成 claims 样例：`samples/r2-contract/claims.example.json`（`synthetic=true`，5 对，blocked 样本）
+- 合成自检 claims：`samples/r2-contract/claims.connected.json`（`synthetic=true`，3/5，仅 candidate 自检）
 - 合成会话样例：`samples/r2-contract/session.synthetic.jsonl`（`synthetic=true`）
 
 ## 12. R2.1a 实现边界与已知缺口
@@ -264,9 +270,9 @@ R2 聚合层**调用**器官，不复制规则：
 2. **prove 只跑三个 verb**：`agent-conflict` / `pipeline-run` 不在本批范围；
    对应主张只能是 `not_checked` + `missing[]`。单会话导出下 `agent-conflict`
    的缺席型主张即使断言「无冲突」也不得判 `claim`。
-3. **bundle build / verify 未实现**：R2.1a 的 prove 不写 bundle/verify，也不在
-   out 目录写矩阵文件；矩阵只在 stdout / `--json`。`bundle build` / `bundle verify`
-   与完整 `full_recompute` 路径属 R2.1b。
+3. **R2.1a 不写 bundle/verify**：prove 不写 bundle/verify，也不在 out 目录写矩阵文件；
+   矩阵只在 stdout / `--json`。`bundle build` / `bundle verify` 已由 R2.1b 补齐，
+   见 §13。
 4. **缺席型 claim 的覆盖门**：`rework` / `episode` / `totals` 的缺席型主张要求
    对应六域为 `complete`；覆盖不完整（含无工具事件导致的 `not_applicable`）时
    必须 `inconclusive` + `missing[]`，不得默认通过。
@@ -281,3 +287,70 @@ R2 聚合层**调用**器官，不复制规则：
    - `session-replay`：`episodes`、`episodes_min`、`status`（`verified_by_run` / `ended_without_pass`）；
    - `tool-ops-attribution`：`tool_calls`、`tool_calls_min`、`calls_error`、`failures_min`、`failure_rate`、`recovered`；
    - `agent-conflict` / `pipeline-run`：`conflict` / `run` 仅作占位；本批不运行，结论固定 `not_checked`。
+
+## 13. R2.1b 实现口径（bundle build / verify，2026-11-29）
+
+### 13.1 命令
+
+```console
+$ traceproof case bundle build --input <jsonl> --claims <claims.json> --out <dir> \
+    [--synthetic] [--alias-key <text>] [--json]
+$ traceproof case bundle verify --bundle <bundle.json> --out <dir> \
+    [--input <jsonl>] [--claims <claims.json>] [--manifest <manifest.json>] [--json]
+```
+
+### 13.2 build
+
+1. **同一读取、同一器官执行**：调用 `case prove` 的 `proveCase()`，只把返回的
+   report / manifest / ingest 组装成包；不复制四态规则，不重跑第二套语义。
+2. **包字段**：`status` 只取 `blocked`（有阻断，exit 1）或 `candidate`（全 claim，exit 0），
+   不产生 `final`/`accepted`；`raw_included=false`；`timeline.event_count` 与事件数组同长、
+   `event_id` 唯一；`claims_matrix` 与输入 claims 逐条对齐；`coverage` 六域沿用 manifest
+   （`gaps` 只留 `code`/`count`）；`evidence_summary` 四态计数与矩阵逐项相等；
+   `redaction.leak_check` 为 `passed=true` / `findings=0`；`limits` 写明过程证据边界与
+   未接 verb；`digest` 为去掉 `digest` 后的 canonical JSON sha256。
+3. **发布门**：schema + integrity + semantics 全过才发布。先写
+   `.staging/<case_id>.bundle.json`，重新解析并复核后原样改名；失败只删暂存件。
+   out 目录只允许四类后缀与 `.staging/`。
+4. **blocked 如实**：refuted 或必需主张 `inconclusive`/`not_checked` → `status=blocked`、
+   `exit_code=1`；不得写成 candidate/accepted。**candidate 的真实入口**要等
+   `agent-conflict`/`pipeline-run` 接入（R2.3）；本批用 `claims.connected.json` 的
+   3/5 合成自检样本打通 candidate 路径。
+5. **合成自检 claims 例外**：`--synthetic` 时 bundle build 接受 `required_checks`
+   的**子集**（每个声明对仍必须有 `required=true` 主张、claims 不得含未声明的对），
+   用于 candidate 自检；`synthetic=false` 或 `case prove` 仍严格要求恰好 5 对。
+   自检包的 `limits` 明示「3/5、不是交付 claims、不得缩小交付分母」。
+
+### 13.3 verify
+
+1. **无原始日志或没有 claims → `bundle_integrity_only`**：`full_recompute=false`，
+   `rebuilt` 只允许 `index` / `claim-matrix`，`not_rebuilt` 写明 `organs`/`timeline`/`redaction`。
+2. **原始日志 + claims 同时提供 → `full_recompute=true`**（仅合成自检；真实日志第三方
+   复核属 R2.2）：用原始日志与 claims 重跑同一读取 + 三个 verb，`rebuilt` 写明 `organs`；
+   包内数字只用于比较，不作为重算输入。`timeline`/`redaction` 不从包内数字重建
+   （别名 key 不入包，事件 ID 无法复原），故列入 `not_rebuilt`。
+3. **integrity 与 semantics 分开**：
+   - integrity：bundle 文件字节 sha256、`digest` 自洽、`event_count`、`event_id` 唯一、
+     四态计数和、原始日志 sha/字节与 manifest 对账；第一处分歧写进 `integrity.first_divergence`。
+   - semantics：矩阵四态/`evidence_ref` 落点、`scope` 会话与轮次、覆盖六域、`evidence_summary`、
+     `redaction` 政策、claims 对齐、full_recompute 逐项比较；第一处分歧写进
+     `semantics.first_divergence`。
+4. **结果与退出码**：`result=match` 要求两项 `ok`；`mismatch` 要求至少一项 mismatch；
+   `trusted_bundle_results=false`；包本身 `blocked` 时即使 `result=match` 也 `exit_code=1`；
+   `result=mismatch` → 1；bundle schema 非法 / 文件名与 case_id 不符 → 3；
+   输入文件缺失/非法 JSON → 2。
+5. **verify 输出自检**：`input_declaration.raw_trace_present` 与 `raw_trace_sha256` 必须
+   互洽；`bundle_sha256` 等于文件字节 sha256；`bundle_digest` 等于 `bundle.digest`；
+   `scope` 与 `recompute.full_recompute` 一致；无 raw 不得 `full_recompute`；
+   `full_recompute` 必须在 `rebuilt` 写 `organs`；`exit_code` 与 `result`/包状态不得矛盾。
+   两类 raw 不一致分开处理：**verify 输出对象**自身声明矛盾 → 契约违约 3；
+   **运行时原始日志** sha/字节与 manifest 不符 → integrity mismatch/1（第一处分歧）。
+
+### 13.4 负例覆盖
+
+R2.0 的 14 条负例中 manifest/claims 六条已在 R2.1a 迁入，bundle/verify 八条
+（03 duplicate event_id、04 event 缺 turn、07 refuted 无 ref、08 digest 不符、
+09 raw_included=true、10 status final、11 verify trusted=true、14 agent-conflict
+claim 缺 multi-agent 覆盖）已在 R2.1b 迁入；另加 status=accepted、matrix 与 claims
+不等、evidence_ref 悬空、blocked 包 candidate、无 raw 却 full_recompute、
+raw_trace_present/sha 不一致、exit/result 矛盾、scope/rebuilt 组合矛盾等语义负例。

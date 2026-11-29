@@ -18,14 +18,16 @@ DeepSeek Harness (dsh) 桌面端插件：在聊天输入框工具行加一枚「
 
 ---
 
-## R2 主体：Agent 工作过程举证包（R2.1a 已实现 ingest / prove）
+## R2 主体：Agent 工作过程举证包（R2.1b 已实现 ingest / prove / bundle build / bundle verify）
 
 traceproof 的产品主体是**把 Agent「做了什么、改了几轮、哪些承诺没有证据」做成可脱敏分享、
 可独立复核的过程举证包**。差异化是对工作过程的主张覆盖与反证，**不是**对最终文件做缺陷验收
 （那是 `byteproof` 的双边工件验收）。
 
-R2.1a 已实现 `case ingest` / `case prove`（**合成日志**打通契约）；`bundle build` /
-`bundle verify` 属 R2.1b，**尚未实现**。真实 Claude/Codex 导出的工具路径仍留 R2.2 验收。
+R2.1a 已实现 `case ingest` / `case prove`（**合成日志**打通契约）；R2.1b 补齐
+`case bundle build` / `case bundle verify`——bundle 的 blocked/candidate、integrity 与
+semantics 分开、无原始日志只能 `bundle_integrity_only`。真实 Claude/Codex 导出的工具路径
+与真实日志第三方复核仍留 R2.2 验收。
 
 ```console
 $ traceproof case ingest --input samples/r2-contract/session.synthetic.jsonl \
@@ -33,14 +35,28 @@ $ traceproof case ingest --input samples/r2-contract/session.synthetic.jsonl \
 $ traceproof case prove --input samples/r2-contract/session.synthetic.jsonl \
     --claims samples/r2-contract/claims.example.json --out <dir> --synthetic \
     [--alias-key <text>] [--json]
+$ traceproof case bundle build --input samples/r2-contract/session.synthetic.jsonl \
+    --claims samples/r2-contract/claims.example.json --out <dir> --synthetic \
+    [--alias-key <text>] [--json]
+$ traceproof case bundle verify --bundle <dir>/tp-r2-synthetic-0001.bundle.json --out <dir> \
+    [--input <jsonl>] [--claims <claims.json>] [--manifest <manifest.json>] [--json]
 ```
+
+- `claims.example.json` 是 **5 对必需检查**的合成样本：两对未接 verb → `not_checked`，
+  bundle `status=blocked` / `exit_code=1`，如实阻断。
+- `claims.connected.json` 是 **3/5 合成自检**样本（仅用于打通 candidate 路径）；它只在
+  `--synthetic` 下被接受，bundle 的 `limits` 明示「不是交付用 claims，不得据此缩小交付分母」。
+- 无原始日志（或没有 claims）时 verify 只能 `bundle_integrity_only`、`full_recompute=false`，
+  `rebuilt` 只含 `index` / `claim-matrix`；同时提供原始日志 + claims 才允许
+  `full_recompute=true`（仅合成自检；真实日志 R2.2），且必须写明 `organs`。
+- `trusted_bundle_results=false` 恒成立；包内自述数字不作为复核输入。
 
 单器官 `traceproof check` 的契约不受影响（十器官、0/1/2/3 语义不变）。
 
 | 对象 | schema | 落盘 | 关键约束 |
 |---|---|---|---|
 | trace-manifest | `traceproof.r2.manifest/1` | `<case_id>.manifest.json` | 源 sha/字节、读取器、事件计数、格式指纹、解析缺口、六域覆盖 |
-| claims | `traceproof.r2.claims/1` | `<case_id>.claims.json` | 断言 + 对应 verb + 必需性 + 期望证据；必需主张覆盖 5 个核心检查 |
+| claims | `traceproof.r2.claims/1` | `<case_id>.claims.json` | 断言 + 对应 verb + 必需性 + 期望证据；交付 claims 必需覆盖 5 个核心检查 |
 | evidence-bundle | `traceproof.r2.bundle/1` | `<case_id>.bundle.json` | 统一时间线（别名节点）、主张矩阵四态、覆盖缺口、脱敏政策、包 digest |
 | bundle-verify | `traceproof.r2.verify/1` | `<case_id>.verify.json` | 输入声明、重建范围、第一处分歧、integrity 与语义分开 |
 
@@ -51,7 +67,7 @@ $ traceproof case prove --input samples/r2-contract/session.synthetic.jsonl \
 2. **四态不混用**：`claim` / `refuted` / `inconclusive` / `not_checked` 分开；下 `refuted` 必须
    带节点或完整覆盖窗口；缺证据本身是交付缺口，不默认通过。
 3. **不冒充实测**：无原始日志只能 `bundle_integrity_only`，不得宣称 `full_recompute`；
-   合成日志必须 `synthetic=true`；真实导出的工具路径能力留到 R2.2 验收。
+   合成日志必须 `synthetic=true`；真实导出的工具路径与真实日志复核留到 R2.2。
 
 聚合退出码 `0`（完成）/ `1`（refuted、必需 inconclusive/not_checked、verify 不一致）/
 `2`（输入不合法）/ `3`（契约违约），**不改变**单器官 `check` 的 0/1/2/3。

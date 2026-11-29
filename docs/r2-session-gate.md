@@ -195,20 +195,23 @@ claims 对齐/四态计数/`scope` 可解析/缺席型 `claim` 必须有完整�
    `agent-conflict` 的缺席型 `claim` 需要 `multi-agent=complete` 且覆盖全部声明参与方；
    单会话下必须 `not_checked`/`inconclusive`。这不因「0 次写入」而放宽。
 3. **R2.0 只证契约 + 格式适配**：事件计数、类型映射、坏行/未知行、指纹、
-   缺口与四态矩阵在真实导出上闭合；R2.1a 才实现 `case ingest` / `case prove`
-   （合成日志），`bundle build/verify` 仍属 R2.1b。
+   缺口与四态矩阵在真实导出上闭合；R2.1a 实现 `case ingest` / `case prove`
+   （合成日志），R2.1b 实现 `bundle build` / `bundle verify`（合成自检）。
+   真实日志的第三方复核仍属 R2.2。
 4. **R2.2 硬门（不变）**：产品实现必须能用**真实 Claude 或 Codex 导出**重跑，
    跨会话排序、删除/修改事件被检出、脱敏后仍可定位；若只能读合成 JSON，则停止扩张
    并提交归档建议。R2.0 不预支该结论。
-5. **verify 只有 `bundle_integrity_only`**：真实样本的 verify 声明
-   `raw_trace_present=false`，因此 `full_recompute=false`。`full_recompute` 路径
-   （有原始日志、真正重跑器官）留到 R2.2 用第二环境实测。
+5. **verify 的真实日志口径仍是 `bundle_integrity_only`**：真实样本没有入仓原始日志，
+   复核方声明 `raw_trace_present=false`，因此 `full_recompute=false`。R2.1b 的
+   `full_recompute` 只在同时提供原始日志 + claims 的**合成自检**里使用；
+   真实日志的第二环境重跑留到 R2.2 实测。
 6. **样本对象不入仓**：manifest/claims/bundle/verify 的真实派生件只在 `%TEMP%`；
    仓库只保留 schema、契约文档、器官边界与合成样例（claims + session）。
 
-## 9. R2.1a 实现口径（合成日志，2026-11-29）
+## 9. R2.1a / R2.1b 实现口径（合成日志，2026-11-29）
 
-R2.1a 新增两条产品命令，**只用合成日志**打通契约；本节不改变 §8 的真实输入硬门。
+R2.1a 新增 `case ingest` / `case prove`，R2.1b 补齐 `case bundle build` /
+`case bundle verify`；全部**只用合成日志**打通契约，本节不改变 §8 的真实输入硬门。
 
 ```console
 $ traceproof case ingest --input samples/r2-contract/session.synthetic.jsonl \
@@ -216,6 +219,11 @@ $ traceproof case ingest --input samples/r2-contract/session.synthetic.jsonl \
 $ traceproof case prove --input samples/r2-contract/session.synthetic.jsonl \
     --claims samples/r2-contract/claims.example.json --out <dir> --synthetic \
     --alias-key <text> [--json]
+$ traceproof case bundle build --input samples/r2-contract/session.synthetic.jsonl \
+    --claims samples/r2-contract/claims.example.json --out <dir> --synthetic \
+    --alias-key <text> [--json]
+$ traceproof case bundle verify --bundle <dir>/tp-r2-synthetic-0001.bundle.json --out <dir> \
+    [--input <jsonl>] [--claims <claims.json>] [--manifest <manifest.json>] [--json]
 ```
 
 - `ingest`：读取前后 sha/字节一致；`claude`/`codex` 识别；三投影同源；
@@ -225,5 +233,20 @@ $ traceproof case prove --input samples/r2-contract/session.synthetic.jsonl \
   `rework-evidence` / `session-replay` / `tool-ops-attribution`；矩阵四态只到
   stdout/`--json`，落盘只允许 manifest。`agent-conflict` / `pipeline-run`
   本批不运行，对应主张为 `not_checked` + `missing[]`。
-- **矩阵不是 bundle**：本批不产 `bundle build/verify`；`synthetic=true` 只表示
-  输入是合成件，不表示真实导出已完成复核。真实导出 R2.2 仍必须按 §8 重跑。
+- `bundle build`：复用 prove 的同一读取与矩阵；`claims.example.json`（5 对）产出
+  `status=blocked`/`exit1`；`claims.connected.json`（3/5 合成自检）产出
+  `status=candidate`/`exit0`。包字段、digest、覆盖、摘要、脱敏政策与 `.staging`
+  发布门见契约 §13。blocked 不写成 candidate。
+- `bundle verify`：无原始日志/claims → `bundle_integrity_only`、`full_recompute=false`、
+  `rebuilt` 只含 `index`/`claim-matrix`；原始日志 + claims → `full_recompute=true`
+  （仅合成自检），`rebuilt` 写明 organs。`integrity`/`semantics` 分开、第一处分歧、
+  `trusted_bundle_results=false`；包本身 blocked → exit 1。
+- **synthetic 不等于真实复核**：`synthetic=true` 只表示输入是合成件；
+  `full_recompute` 的合成自检不证明真实导出已完成第三方复核。真实导出 R2.2
+  仍必须按 §8 重跑。
+- **负例计数**：R2.0 的 14 条负例已全部迁入产品测试——R2.1a 迁 manifest/claims
+  六条（01/02/05/06/12/13），R2.1b 迁 bundle/verify 八条（03/04/07/08/09/10/11/14）；
+  另加 status=accepted、matrix 与 claims 不等、evidence_ref 悬空、blocked 包
+  candidate、无 raw 却 full_recompute、raw_trace_present/sha 不一致、exit/result
+  矛盾等语义负例。`test/r2-contract-negative.test.js` 与 `test/r2-bundle.test.js`
+  分别锁定。

@@ -21,6 +21,7 @@ import { ContractError, EXIT_CONTRACT, EXIT_INPUT, EXIT_OK, Report } from './cor
 import { allVerbs, get, VerbMissing, verbToJSON } from './core/registry.js'
 import { loadBuiltin } from './verbs/index.js'
 import { prettyJSON } from './r2/canon.js'
+import { buildBundle, requireBundle, serializeBundle } from './r2/bundle.js'
 import { readClaimsFile } from './r2/claims.js'
 import { R2ContractError, R2InputError } from './r2/errors.js'
 import { Aliaser, isValidCaseId, randomAliasKey, scanLeaks } from './r2/ids.js'
@@ -28,6 +29,7 @@ import { ingestFile, scanManifest } from './r2/ingest.js'
 import { validateManifest } from './r2/manifest.js'
 import { proveCase } from './r2/prove.js'
 import { assertOutputDir, discardStaged, publishStaged, writeStaged } from './r2/store.js'
+import { verifyBundleFile } from './r2/verify.js'
 
 const HELP = `traceproof —— 取证账本引擎
 
@@ -38,6 +40,11 @@ const HELP = `traceproof —— 取证账本引擎
                          [--synthetic] [--alias-key <text>] [--json]
   traceproof case prove --input <jsonl> --claims <claims.json> --out <dir>
                         [--synthetic] [--alias-key <text>] [--json]
+  traceproof case bundle build --input <jsonl> --claims <claims.json> --out <dir>
+                               [--synthetic] [--alias-key <text>] [--json]
+  traceproof case bundle verify --bundle <bundle.json> --out <dir>
+                                [--input <jsonl>] [--claims <claims.json>]
+                                [--manifest <manifest.json>] [--json]
   traceproof --version
 
 退出码：0 无阻断 / 1 有阻断（refuted 或必需主张不可判） / 2 输入不合法 / 3 契约违约`
@@ -180,7 +187,14 @@ function cmdCase(args: readonly string[]): number {
   const sub = args[0]
   if (sub === 'ingest') return cmdIngest(args.slice(1))
   if (sub === 'prove') return cmdProve(args.slice(1))
-  process.stderr.write('用法错误：case 需要 ingest / prove\n')
+  if (sub === 'bundle') {
+    const action = args[1]
+    if (action === 'build') return cmdBundleBuild(args.slice(2))
+    if (action === 'verify') return cmdBundleVerify(args.slice(2))
+    process.stderr.write('用法错误：case bundle 需要 build / verify\n')
+    return EXIT_INPUT
+  }
+  process.stderr.write('用法错误：case 需要 ingest / prove / bundle\n')
   return EXIT_INPUT
 }
 
@@ -353,6 +367,145 @@ function cmdProve(args: readonly string[]): number {
         `合计 ${report.claims_matrix.length} 条（claim=${report.verdict_counts.claim} refuted=${report.verdict_counts.refuted} inconclusive=${report.verdict_counts.inconclusive} not_checked=${report.verdict_counts.not_checked}）`,
       )
       console.log(`manifest ${report.case_id}.manifest.json`)
+    }
+    return report.exit_code
+  } catch (error) {
+    return reportR2Error(error)
+  }
+}
+
+function cmdBundleBuild(args: readonly string[]): number {
+  let input: string | undefined
+  let claimsPath: string | undefined
+  let out: string | undefined
+  let synthetic = false
+  let aliasKey: string | undefined
+  let asJSON = false
+  try {
+    const parsed = parseArgs({
+      args: [...args],
+      allowPositionals: false,
+      options: {
+        input: { type: 'string' },
+        claims: { type: 'string' },
+        out: { type: 'string' },
+        synthetic: { type: 'boolean', default: false },
+        'alias-key': { type: 'string' },
+        json: { type: 'boolean', default: false },
+      },
+    })
+    input = parsed.values.input
+    claimsPath = parsed.values.claims
+    out = parsed.values.out
+    synthetic = parsed.values.synthetic === true
+    aliasKey = parsed.values['alias-key']
+    asJSON = parsed.values.json === true
+  } catch (error) {
+    process.stderr.write(`用法错误：${(error as Error).message}\n`)
+    return EXIT_INPUT
+  }
+  if (!input || !claimsPath || !out) {
+    process.stderr.write('用法错误：case bundle build 需要 --input / --claims / --out\n')
+    return EXIT_INPUT
+  }
+  try {
+    const claims = readClaimsFile(claimsPath, { allowPartialRequiredChecks: synthetic })
+    const aliaser = new Aliaser(aliasKeyOf(aliasKey))
+    const result = proveCase(input, claims, out, synthetic, aliaser)
+    const bundle = buildBundle(result, claims)
+    const context = {
+      claims,
+      manifest: result.manifest,
+      stats: result.ingest.stats,
+      timeline: result.ingest.timeline,
+      raw_values: result.ingest.raw_values,
+    }
+    const checked = requireBundle(bundle, context)
+    const staged = writeStaged(out, claims.case_id, 'bundle', serializeBundle(checked))
+    try {
+      const recheck = requireBundle(JSON.parse(readFileSync(staged, 'utf8')) as unknown, context)
+      publishStaged(out, claims.case_id, 'bundle')
+      void recheck
+    } catch (error) {
+      discardStaged(out, claims.case_id, 'bundle')
+      throw error
+    }
+
+    if (asJSON) {
+      console.log(JSON.stringify(checked, null, 2))
+    } else {
+      const counts = checked.evidence_summary.verdict_counts
+      console.log(`traceproof case bundle build: ${checked.case_id} (synthetic=${String(checked.synthetic)})`)
+      console.log(`status  ${checked.status} / exit ${checked.exit_code}`)
+      console.log(
+        `timeline ${checked.timeline.event_count} events / matrix ${checked.claims_matrix.length} rows (claim=${counts.claim} refuted=${counts.refuted} inconclusive=${counts.inconclusive} not_checked=${counts.not_checked})`,
+      )
+      console.log(
+        `coverage ${checked.coverage.status} (${checked.coverage.domains.map((domain) => `${domain.id}=${domain.status}`).join(' ')})`,
+      )
+      console.log(`bundle ${checked.case_id}.bundle.json`)
+    }
+    return checked.exit_code
+  } catch (error) {
+    return reportR2Error(error)
+  }
+}
+
+function cmdBundleVerify(args: readonly string[]): number {
+  let bundlePath: string | undefined
+  let out: string | undefined
+  let input: string | undefined
+  let claimsPath: string | undefined
+  let manifestPath: string | undefined
+  let asJSON = false
+  try {
+    const parsed = parseArgs({
+      args: [...args],
+      allowPositionals: false,
+      options: {
+        bundle: { type: 'string' },
+        out: { type: 'string' },
+        input: { type: 'string' },
+        claims: { type: 'string' },
+        manifest: { type: 'string' },
+        json: { type: 'boolean', default: false },
+      },
+    })
+    bundlePath = parsed.values.bundle
+    out = parsed.values.out
+    input = parsed.values.input
+    claimsPath = parsed.values.claims
+    manifestPath = parsed.values.manifest
+    asJSON = parsed.values.json === true
+  } catch (error) {
+    process.stderr.write(`用法错误：${(error as Error).message}\n`)
+    return EXIT_INPUT
+  }
+  if (!bundlePath || !out) {
+    process.stderr.write('用法错误：case bundle verify 需要 --bundle / --out\n')
+    return EXIT_INPUT
+  }
+  try {
+    const result = verifyBundleFile(bundlePath, out, {
+      ...(input === undefined ? {} : { inputPath: input }),
+      ...(claimsPath === undefined ? {} : { claimsPath }),
+      ...(manifestPath === undefined ? {} : { manifestPath }),
+    })
+    const report = result.report
+    if (asJSON) {
+      console.log(JSON.stringify(report, null, 2))
+    } else {
+      console.log(`traceproof case bundle verify: ${report.case_id}`)
+      console.log(`scope   ${report.scope} / full_recompute ${String(report.recompute.full_recompute)}`)
+      console.log(
+        `checks  integrity=${report.integrity.status} semantics=${report.semantics.status} result=${report.result} exit=${report.exit_code}`,
+      )
+      const first = report.integrity.first_divergence ?? report.semantics.first_divergence
+      if (first !== null) {
+        console.log(`first   ${first.path} (expected=${first.expected} actual=${first.actual})`)
+      }
+      console.log(`bundle  sha256 ${report.input_declaration.bundle_sha256}`)
+      console.log(`verify  ${report.case_id}.verify.json`)
     }
     return report.exit_code
   } catch (error) {
