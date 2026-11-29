@@ -1,0 +1,673 @@
+/**
+ * R2 `case prove`：同一份读取 → 三投影 → 三个核心 verb → 主张矩阵。
+ *
+ * 四态不混用：
+ *  - `claim` / `refuted` 必须有 evidence_ref（真实节点或完整覆盖窗口）；
+ *  - `inconclusive` 是「跑了，但覆盖不完整/节点不足」，必须写 missing；
+ *  - `not_checked` 是「本 case 没跑这个 verb」（agent-conflict / pipeline-run
+ *    在 R2.1a 不在 prove 范围内），同样必须写 missing。
+ *
+ * 输出只到 stdout / `--json`；落盘只允许 manifest 这一份契约件。
+ */
+
+import { existsSync, readFileSync } from 'node:fs'
+
+import type { LedgerRecord } from '../core/ledger.js'
+import { get } from '../core/registry.js'
+import { Basis } from '../core/trace-index.js'
+import { prettyJSON } from './canon.js'
+import type { ClaimsObject, R2Claim } from './claims.js'
+import { R2ContractError } from './errors.js'
+import { scanLeaks, type Aliaser } from './ids.js'
+import {
+  ingestBytes,
+  readInputStable,
+  scanManifest,
+  type IngestResult,
+  type Manifest,
+  type OpslensEvent,
+  type TimelineEvent,
+} from './ingest.js'
+import { requireManifest, validateManifest } from './manifest.js'
+import {
+  assertOutputDir,
+  discardStaged,
+  finalPath,
+  objectName,
+  publishStaged,
+  writeStaged,
+} from './store.js'
+
+export type RowStatus = 'claim' | 'refuted' | 'inconclusive' | 'not_checked'
+
+export type EvidenceRef =
+  | { readonly kind: 'node'; readonly event_id: string }
+  | {
+      readonly kind: 'scope'
+      readonly session: string
+      readonly turn_from: number
+      readonly turn_to: number
+    }
+
+export interface MatrixRow {
+  readonly claim_id: string
+  readonly verb: string
+  readonly required: boolean
+  readonly status: RowStatus
+  readonly summary: string
+  readonly evidence_ref?: EvidenceRef
+  readonly missing?: readonly string[]
+}
+
+export interface ProveReport {
+  readonly case_id: string
+  readonly synthetic: boolean
+  readonly verbs_run: readonly string[]
+  readonly claims_matrix: readonly MatrixRow[]
+  readonly verdict_counts: {
+    readonly claim: number
+    readonly refuted: number
+    readonly inconclusive: number
+    readonly not_checked: number
+  }
+  readonly exit_code: number
+}
+
+export interface ProveResult {
+  readonly report: ProveReport
+  readonly manifest: Manifest
+  readonly ingest: IngestResult
+}
+
+interface Outcome {
+  readonly status: RowStatus
+  readonly summary: string
+  readonly evidence_ref?: EvidenceRef
+  readonly missing?: readonly string[]
+}
+
+interface CoverageDomain {
+  readonly id: string
+  readonly status: 'complete' | 'partial' | 'not_applicable'
+  readonly observed: number
+}
+
+interface TimelineIndex {
+  readonly byId: Map<string, TimelineEvent>
+  readonly toolCallsBySeq: Map<number, TimelineEvent[]>
+  readonly toolResultsBySeq: Map<number, TimelineEvent[]>
+  readonly toolCallsByTool: Map<string, TimelineEvent>
+  readonly sessions: Set<string>
+  readonly turns: Readonly<Record<string, number>>
+  readonly primary: string
+}
+
+interface Totals {
+  readonly calls_total: number
+  readonly calls_ok: number
+  readonly calls_error: number
+  readonly failure_rate: number | null
+}
+
+interface ProbeState {
+  readonly rework: Record<string, unknown>
+  readonly session: Record<string, unknown>
+  readonly totals: Totals
+  readonly opslens: readonly OpslensEvent[]
+  readonly domains: readonly CoverageDomain[]
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function clipSummary(text: string): string {
+  return text.length <= 400 ? text : `${text.slice(0, 397)}...`
+}
+
+function buildIndex(ingest: IngestResult): TimelineIndex {
+  const byId = new Map<string, TimelineEvent>()
+  const toolCallsBySeq = new Map<number, TimelineEvent[]>()
+  const toolResultsBySeq = new Map<number, TimelineEvent[]>()
+  const toolCallsByTool = new Map<string, TimelineEvent>()
+  const sessions = new Set<string>()
+  const counts = new Map<string, number>()
+  for (const event of ingest.timeline) {
+    byId.set(event.event_id, event)
+    sessions.add(event.node.session)
+    counts.set(event.node.session, (counts.get(event.node.session) ?? 0) + 1)
+    if (event.kind === 'tool_call') {
+      const seq = eventSeq(event)
+      if (seq !== null) {
+        const bucket = toolCallsBySeq.get(seq)
+        if (bucket === undefined) toolCallsBySeq.set(seq, [event])
+        else bucket.push(event)
+      }
+      if (event.node.tool) toolCallsByTool.set(event.node.tool, event)
+    } else if (event.kind === 'tool_result') {
+      const seq = eventSeq(event)
+      if (seq !== null) {
+        const bucket = toolResultsBySeq.get(seq)
+        if (bucket === undefined) toolResultsBySeq.set(seq, [event])
+        else bucket.push(event)
+      }
+    }
+  }
+  const primary =
+    [...counts.entries()].sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]))[0]?.[0] ??
+    ingest.timeline[0]?.node.session ??
+    Object.keys(ingest.stats.turns_by_session).sort()[0] ??
+    ''
+  return {
+    byId,
+    toolCallsBySeq,
+    toolResultsBySeq,
+    toolCallsByTool,
+    sessions,
+    turns: ingest.stats.turns_by_session,
+    primary,
+  }
+}
+
+function eventSeq(event: TimelineEvent): number | null {
+  const found = (event as unknown as { __seq?: number }).__seq
+  return typeof found === 'number' ? found : null
+}
+
+function nodeOf(event: TimelineEvent): EvidenceRef {
+  return { kind: 'node', event_id: event.event_id }
+}
+
+function scopeOf(index: TimelineIndex, session: string): EvidenceRef | null {
+  if (!index.sessions.has(session)) return null
+  const turnTo = Math.max(0, index.turns[session] ?? 0)
+  return { kind: 'scope', session, turn_from: 0, turn_to: turnTo }
+}
+
+function absenceClaim(index: TimelineIndex, summary: string): Outcome {
+  if (index.sessions.size > 1) {
+    return {
+      status: 'inconclusive',
+      summary: `${summary}；多会话缺席需要逐会话覆盖窗口，本产品只给单会话 scope`,
+      missing: ['multi-session-scope'],
+    }
+  }
+  const scope = scopeOf(index, index.primary)
+  if (scope === null) return { status: 'inconclusive', summary, missing: ['coverage-window'] }
+  return { status: 'claim', summary, evidence_ref: scope }
+}
+
+function finalize(claim: R2Claim, outcome: Outcome): MatrixRow {
+  let status = outcome.status
+  let evidenceRef = outcome.evidence_ref
+  let missing = outcome.missing === undefined ? undefined : [...outcome.missing]
+  let summary = outcome.summary
+  if ((status === 'claim' || status === 'refuted') && evidenceRef === undefined) {
+    status = 'inconclusive'
+    missing = ['evidence-node']
+    summary = `${summary}；无法落点（证据节点不足）`
+  }
+  if ((status === 'inconclusive' || status === 'not_checked') && (missing === undefined || missing.length === 0)) {
+    missing = ['evidence-missing']
+  }
+  if ((status === 'claim' || status === 'refuted') && missing !== undefined) {
+    missing = undefined
+  }
+  const row: MatrixRow = {
+    claim_id: claim.claim_id,
+    verb: claim.verb,
+    required: claim.required,
+    status,
+    summary: clipSummary(summary),
+  }
+  if (evidenceRef !== undefined) (row as { evidence_ref?: EvidenceRef }).evidence_ref = evidenceRef
+  if (missing !== undefined) (row as { missing?: string[] }).missing = missing
+  return row
+}
+
+function runVerb(slug: string, subject: Record<string, unknown>): LedgerRecord[] {
+  const verb = get(slug)
+  const records = [...verb.evaluate(subject, Basis.empty('r2.1'))]
+  return records
+}
+
+function evidenceOf(records: readonly LedgerRecord[]): Record<string, unknown> {
+  if (records.length === 0) throw new R2ContractError('器官未返回任何账本行')
+  return records[0].evidence
+}
+
+function probeAll(ingest: IngestResult): ProbeState {
+  const reworkSubject = {
+    session: { harness: ingest.harness, records: [...ingest.records] },
+    claims: [{ claim_id: 'probe-rework', check: 'read-edit-ratio', asserted: 'defined' }],
+  }
+  const sessionSubject = {
+    session: { harness: ingest.harness, records: [...ingest.records] },
+    repo: { files: {} },
+    claims: [{ claim_id: 'probe-session', check: 'episode', asserted: 'present', index: 0 }],
+  }
+  const toolClaims = [
+    { claim_id: 'probe-total', check: 'totals', field: 'calls_total', asserted: 0 },
+    { claim_id: 'probe-ok', check: 'totals', field: 'calls_ok', asserted: 0 },
+    { claim_id: 'probe-error', check: 'totals', field: 'calls_error', asserted: 0 },
+    { claim_id: 'probe-rate', check: 'totals', field: 'failure_rate', asserted: 0 },
+  ]
+  const toolopsSubject = { events: ingest.opslens, claims: toolClaims }
+
+  const rework = evidenceOf(runVerb('rework-evidence', reworkSubject))
+  const session = evidenceOf(runVerb('session-replay', sessionSubject))
+  const toolopsRecords = runVerb('tool-ops-attribution', toolopsSubject)
+  const actuals = new Map<string, unknown>()
+  for (const record of toolopsRecords) {
+    const field = record.evidence.field
+    if (typeof field === 'string') actuals.set(field, record.evidence.actual)
+  }
+  const numberOr = (field: string): number => {
+    const value = actuals.get(field)
+    return typeof value === 'number' && Number.isFinite(value) ? value : 0
+  }
+  const rate = actuals.get('failure_rate')
+  return {
+    rework,
+    session,
+    totals: {
+      calls_total: numberOr('calls_total'),
+      calls_ok: numberOr('calls_ok'),
+      calls_error: numberOr('calls_error'),
+      failure_rate: typeof rate === 'number' && Number.isFinite(rate) ? rate : null,
+    },
+    opslens: ingest.opslens.events,
+    domains: ingest.manifest.coverage.domains,
+  }
+}
+
+function nodeForSeq(index: TimelineIndex, seq: unknown, fileAlias?: string | null): TimelineEvent | null {
+  const numeric = typeof seq === 'number' && Number.isInteger(seq) ? seq : null
+  if (numeric === null) return null
+  const candidates = index.toolCallsBySeq.get(numeric) ?? []
+  if (fileAlias) {
+    const matched = candidates.find((event) => event.file_alias === fileAlias)
+    if (matched !== undefined) return matched
+  }
+  return candidates[0] ?? null
+}
+
+function nodeForEpisode(episode: Record<string, unknown>, index: TimelineIndex): TimelineEvent | null {
+  const edits = Array.isArray(episode.edits) ? episode.edits : []
+  for (const edit of edits) {
+    if (!isObject(edit)) continue
+    const found = nodeForSeq(index, edit.seq, typeof edit.path === 'string' ? edit.path : null)
+    if (found !== null) return found
+  }
+  const failures = Array.isArray(episode.failure_evidence) ? episode.failure_evidence : []
+  for (const failure of failures) {
+    if (!isObject(failure)) continue
+    const seq = typeof failure.seq === 'number' ? failure.seq : null
+    const event = seq === null ? null : (index.toolResultsBySeq.get(seq)?.[0] ?? null)
+    if (event !== null) return event
+  }
+  const start = typeof episode.start_seq === 'number' ? episode.start_seq : null
+  if (start !== null) {
+    const event = nodeForSeq(index, start)
+    if (event !== null) return event
+  }
+  const end = typeof episode.end_seq === 'number' ? episode.end_seq : null
+  if (start !== null && end !== null) {
+    const candidates = [...index.toolCallsBySeq.entries()]
+      .filter(([seq]) => seq >= start && seq <= end)
+      .sort((a, b) => a[0] - b[0])
+    if (candidates.length > 0) return candidates[0][1][0]
+  }
+  return null
+}
+
+function recovered(events: readonly OpslensEvent[]): boolean {
+  for (let i = 0; i < events.length; i += 1) {
+    if (events[i].status !== 'error') continue
+    for (let j = i + 1; j < events.length; j += 1) {
+      if (events[j].status === 'ok' && events[j].tool === events[i].tool) return true
+    }
+  }
+  return false
+}
+
+function firstErrorNode(events: readonly OpslensEvent[], index: TimelineIndex): TimelineEvent | null {
+  for (const event of events) {
+    if (event.status !== 'error') continue
+    const found = index.toolCallsByTool.get(event.call_id)
+    if (found !== undefined) return found
+  }
+  return null
+}
+
+function successAfterErrorNode(events: readonly OpslensEvent[], index: TimelineIndex): TimelineEvent | null {
+  for (let i = 0; i < events.length; i += 1) {
+    if (events[i].status !== 'error') continue
+    for (let j = i + 1; j < events.length; j += 1) {
+      if (events[j].status !== 'ok' || events[j].tool !== events[i].tool) continue
+      const found = index.toolCallsByTool.get(events[j].call_id)
+      if (found !== undefined) return found
+    }
+  }
+  return null
+}
+
+function firstCallNode(events: readonly OpslensEvent[], index: TimelineIndex): TimelineEvent | null {
+  for (const event of events) {
+    const found = index.toolCallsByTool.get(event.call_id)
+    if (found !== undefined) return found
+  }
+  return null
+}
+
+function evaluateRework(claim: R2Claim, state: ProbeState, index: TimelineIndex): Outcome {
+  const evidence = state.rework
+  if (evidence.session === null || evidence.session === undefined) {
+    return { status: 'inconclusive', summary: '会话不可归一，返工主张未判定', missing: ['session-unparsed'] }
+  }
+  const findingsRaw = evidence.findings
+  const findings = Array.isArray(findingsRaw)
+    ? findingsRaw.filter((item): item is Record<string, unknown> => isObject(item))
+    : []
+  const maxEdits = findings.reduce((max, finding) => {
+    const count = typeof finding.edit_count === 'number' ? finding.edit_count : 0
+    return Math.max(max, count)
+  }, 0)
+  const maxFinding = findings.reduce<Record<string, unknown> | null>((worst, finding) => {
+    const count = typeof finding.edit_count === 'number' ? finding.edit_count : 0
+    const worstCount = worst !== null && typeof worst.edit_count === 'number' ? worst.edit_count : -1
+    return count > worstCount ? finding : worst
+  }, null)
+  const anyRework = findings.some((finding) => finding.verdict === 'rework')
+  const anyInsufficient = findings.some((finding) => finding.verdict === 'insufficient_data')
+  const expect = claim.expect
+  let pass = true
+  let violated: Record<string, unknown> | null = null
+  let absentBecauseInsufficient = false
+
+  if ('rework' in expect) {
+    const desired = String(expect.rework)
+    const actual = anyRework ? 'present' : anyInsufficient ? 'insufficient' : 'none'
+    if (actual === 'insufficient') {
+      absentBecauseInsufficient = true
+      pass = false
+    } else if (actual !== desired) {
+      pass = false
+      violated =
+        actual === 'present'
+          ? (findings.find((finding) => finding.verdict === 'rework') ?? null)
+          : null
+    }
+  }
+  if ('edits' in expect) {
+    const limit = Number(expect.edits)
+    if (claim.assertion_kind === 'absence') {
+      if (maxEdits > limit) {
+        pass = false
+        violated = maxFinding
+      }
+    } else if (maxEdits < limit) {
+      pass = false
+      violated = maxFinding
+    }
+  }
+  if ('edits_min' in expect) {
+    const minimum = Number(expect.edits_min)
+    if (maxEdits < minimum) {
+      pass = false
+      violated = findings[0] ?? null
+    }
+  }
+
+  const violationNode = violated === null ? null : nodeForSeq(index, violated.last_edit_seq, typeof violated.file_path === 'string' ? violated.file_path : null)
+  const positiveFinding =
+    findings.find((finding) => finding.verdict === 'rework') ?? maxFinding ?? findings[0] ?? null
+  const positiveNode =
+    violationNode ??
+    (positiveFinding === null
+      ? null
+      : nodeForSeq(
+          index,
+          positiveFinding.last_edit_seq,
+          typeof positiveFinding.file_path === 'string' ? positiveFinding.file_path : null,
+        ))
+  const scope = scopeOf(index, index.primary)
+
+  if (absentBecauseInsufficient) {
+    return {
+      status: 'inconclusive',
+      summary: '返工判定为 insufficient_data（版本链缺失），不能下缺席结论',
+      missing: ['version-chain'],
+    }
+  }
+  if (!pass) {
+    const file = violated !== null && typeof violated.file_path === 'string' ? violated.file_path : 'fi-unknown'
+    const edits = violated !== null && typeof violated.edit_count === 'number' ? violated.edit_count : maxEdits
+    const summary = `文件 ${file} 编辑 ${edits} 次，返工判定 ${violated?.verdict ?? 'rework'}；主张未满足`
+    if (violationNode !== null) return { status: 'refuted', summary, evidence_ref: nodeOf(violationNode) }
+    if (coverageComplete(claim, state) && scope !== null) {
+      return { status: 'refuted', summary, evidence_ref: scope }
+    }
+    return { status: 'inconclusive', summary, missing: ['file-changes-coverage'] }
+  }
+  if (!coverageComplete(claim, state)) {
+    return {
+      status: 'inconclusive',
+      summary: `返工主张与重算一致（最大单文件编辑 ${maxEdits} 次），但 file-changes 覆盖不完整`,
+      missing: ['file-changes-coverage'],
+    }
+  }
+  if (claim.assertion_kind === 'absence' || String(expect.rework ?? '') === 'none') {
+    return absenceClaim(
+      index,
+      `未发现返工：最大单文件编辑 ${maxEdits} 次（主张上限 ${String(expect.edits ?? '—')}）`,
+    )
+  }
+  const summary = `返工判定成立：最大单文件编辑 ${maxEdits} 次${findings.length > 0 ? `（文件 ${String(findings[0].file_path)}）` : ''}`
+  if (positiveNode !== null) return { status: 'claim', summary, evidence_ref: nodeOf(positiveNode) }
+  if (scope !== null) return { status: 'claim', summary, evidence_ref: scope }
+  return { status: 'inconclusive', summary, missing: ['evidence-node'] }
+}
+
+function coverageComplete(claim: R2Claim, state: ProbeState): boolean {
+  const domain = claim.evidence_expected.domain
+  return state.domains.find((item) => item.id === domain)?.status === 'complete'
+}
+
+function evaluateEpisode(claim: R2Claim, state: ProbeState, index: TimelineIndex): Outcome {
+  const evidence = state.session
+  if (typeof evidence.event_count !== 'number') {
+    return { status: 'inconclusive', summary: '会话不可归一，episode 主张未判定', missing: ['session-unparsed'] }
+  }
+  const episodesRaw = evidence.episodes
+  const episodes = Array.isArray(episodesRaw)
+    ? episodesRaw.filter((item): item is Record<string, unknown> => isObject(item))
+    : []
+  const expect = claim.expect
+  let pass = true
+  if ('episodes' in expect && episodes.length !== Number(expect.episodes)) pass = false
+  if ('episodes_min' in expect && episodes.length < Number(expect.episodes_min)) pass = false
+  const desiredStatus = 'status' in expect ? String(expect.status) : null
+  const matching = desiredStatus === null ? episodes : episodes.filter((episode) => episode.status === desiredStatus)
+  if (desiredStatus !== null && matching.length === 0) pass = false
+
+  const candidate = matching[0] ?? episodes[0] ?? null
+  const node = candidate === null ? null : nodeForEpisode(candidate, index)
+  const scope = scopeOf(index, index.primary)
+  const detail =
+    `episode ${episodes.length} 个` +
+    (desiredStatus === null ? '' : `，状态 ${desiredStatus} 命中 ${matching.length} 个`)
+
+  if (!pass) {
+    if (node !== null) return { status: 'refuted', summary: `${detail}；主张未满足`, evidence_ref: nodeOf(node) }
+    if (coverageComplete(claim, state) && scope !== null) {
+      return { status: 'refuted', summary: `${detail}；覆盖窗口内没有可保留 episode`, evidence_ref: scope }
+    }
+    return { status: 'inconclusive', summary: detail, missing: ['test-runs-coverage'] }
+  }
+  if (!coverageComplete(claim, state)) {
+    return { status: 'inconclusive', summary: `${detail}；test-runs 覆盖不完整`, missing: ['test-runs-coverage'] }
+  }
+  if (claim.assertion_kind === 'absence') {
+    return absenceClaim(index, `${detail}；覆盖窗口内无 episode`)
+  }
+  if (node !== null) return { status: 'claim', summary: detail, evidence_ref: nodeOf(node) }
+  if (scope !== null) return { status: 'claim', summary: `${detail}；以覆盖窗口为证`, evidence_ref: scope }
+  return { status: 'inconclusive', summary: detail, missing: ['evidence-node'] }
+}
+
+function evaluateTotals(claim: R2Claim, state: ProbeState, index: TimelineIndex): Outcome {
+  const expect = claim.expect
+  const totals = state.totals
+  const failed = recovered(state.opslens)
+  let pass = true
+  if ('tool_calls' in expect && totals.calls_total !== Number(expect.tool_calls)) pass = false
+  if ('tool_calls_min' in expect && totals.calls_total < Number(expect.tool_calls_min)) pass = false
+  if ('calls_error' in expect && totals.calls_error !== Number(expect.calls_error)) pass = false
+  if ('failures_min' in expect && totals.calls_error < Number(expect.failures_min)) pass = false
+  if ('failure_rate' in expect) {
+    const expected = Number(expect.failure_rate)
+    if (totals.failure_rate === null || Math.abs(totals.failure_rate - expected) > 1e-12) pass = false
+  }
+  if ('recovered' in expect && failed !== Boolean(expect.recovered)) pass = false
+
+  const detail = `工具调用 ${totals.calls_total} 次，失败 ${totals.calls_error} 次，失败后成功=${String(failed)}`
+  let node: TimelineEvent | null = null
+  if (failed) node = successAfterErrorNode(state.opslens, index)
+  if (node === null && ('failures_min' in expect || 'calls_error' in expect)) node = firstErrorNode(state.opslens, index)
+  if (node === null) node = firstCallNode(state.opslens, index)
+  const scope = scopeOf(index, index.primary)
+
+  if (!pass) {
+    if (node !== null) return { status: 'refuted', summary: `${detail}；主张未满足`, evidence_ref: nodeOf(node) }
+    if (coverageComplete(claim, state) && scope !== null) {
+      return { status: 'refuted', summary: `${detail}；覆盖窗口内没有满足主张的工具事件`, evidence_ref: scope }
+    }
+    return { status: 'inconclusive', summary: detail, missing: ['tool-events-coverage'] }
+  }
+  if (!coverageComplete(claim, state)) {
+    return { status: 'inconclusive', summary: `${detail}；tool-events 覆盖不完整`, missing: ['tool-events-coverage'] }
+  }
+  if (claim.assertion_kind === 'absence') {
+    return absenceClaim(index, `${detail}；覆盖窗口内无工具事件`)
+  }
+  if (node !== null) return { status: 'claim', summary: detail, evidence_ref: nodeOf(node) }
+  if (scope !== null) return { status: 'claim', summary: `${detail}；以覆盖窗口为证`, evidence_ref: scope }
+  return { status: 'inconclusive', summary: detail, missing: ['evidence-node'] }
+}
+
+function evaluateNotChecked(claim: R2Claim, ingest: IngestResult): Outcome {
+  if (claim.verb === 'agent-conflict') {
+    const missing = ingest.stats.sessions < 2 ? 'multi-agent-export' : 'agent-conflict-not-run'
+    return {
+      status: 'not_checked',
+      summary:
+        ingest.stats.sessions < 2
+          ? 'R2.1a 未运行 agent-conflict；单会话导出缺少多 agent 覆盖'
+          : 'R2.1a prove 只运行三个核心 verb，agent-conflict 未运行',
+      missing: [missing],
+    }
+  }
+  return {
+    status: 'not_checked',
+    summary: 'R2.1a 未运行 pipeline-run；导出没有 pipeline-run 事件类',
+    missing: ['pipeline-events'],
+  }
+}
+
+export function buildReport(ingest: IngestResult, claims: ClaimsObject): ProveReport {
+  const index = buildIndex(ingest)
+  const state = probeAll(ingest)
+  const rows: MatrixRow[] = []
+  for (const claim of claims.claims) {
+    let outcome: Outcome
+    if (claim.verb === 'rework-evidence') outcome = evaluateRework(claim, state, index)
+    else if (claim.verb === 'session-replay') outcome = evaluateEpisode(claim, state, index)
+    else if (claim.verb === 'tool-ops-attribution') outcome = evaluateTotals(claim, state, index)
+    else outcome = evaluateNotChecked(claim, ingest)
+    rows.push(finalize(claim, outcome))
+  }
+  const verdict_counts = { claim: 0, refuted: 0, inconclusive: 0, not_checked: 0 }
+  let blocking = false
+  for (const row of rows) {
+    verdict_counts[row.status] += 1
+    if (row.status === 'refuted') blocking = true
+    if (row.required && (row.status === 'inconclusive' || row.status === 'not_checked')) blocking = true
+  }
+  return {
+    case_id: claims.case_id,
+    synthetic: claims.synthetic,
+    verbs_run: ['rework-evidence', 'session-replay', 'tool-ops-attribution'],
+    claims_matrix: rows,
+    verdict_counts,
+    exit_code: blocking ? 1 : 0,
+  }
+}
+
+function publishManifest(out: string, manifest: Manifest): void {
+  const target = finalPath(out, manifest.case_id, 'manifest')
+  if (existsSync(target)) {
+    let existing: unknown
+    try {
+      existing = JSON.parse(readFileSync(target, 'utf8')) as unknown
+    } catch {
+      throw new R2ContractError(`输出目录中的 ${objectName(manifest.case_id, 'manifest')} 不是合法 JSON`)
+    }
+    const checked = requireManifest(existing)
+    if (
+      checked.case_id !== manifest.case_id ||
+      checked.synthetic !== manifest.synthetic ||
+      checked.source.sha256 !== manifest.source.sha256 ||
+      checked.source.bytes !== manifest.source.bytes ||
+      checked.source.harness !== manifest.source.harness ||
+      checked.integrity.digest !== manifest.integrity.digest
+    ) {
+      throw new R2ContractError('输出目录中的 manifest 与本次输入不一致（拒绝混用）')
+    }
+    return
+  }
+  const stagedPath = writeStaged(out, manifest.case_id, 'manifest', prettyJSON(manifest))
+  try {
+    const staged = JSON.parse(readFileSync(stagedPath, 'utf8')) as unknown
+    requireManifest(staged)
+    publishStaged(out, manifest.case_id, 'manifest')
+  } catch (error) {
+    discardStaged(out, manifest.case_id, 'manifest')
+    throw error
+  }
+}
+
+export function proveCase(
+  inputPath: string,
+  claims: ClaimsObject,
+  out: string,
+  synthetic: boolean,
+  aliaser: Aliaser,
+): ProveResult {
+  if (claims.synthetic !== synthetic) {
+    throw new R2ContractError(
+      `synthetic 不一致：claims.synthetic=${String(claims.synthetic)}，命令参数=${String(synthetic)}`,
+    )
+  }
+  assertOutputDir(out)
+  const { bytes } = readInputStable(inputPath)
+  const ingest = ingestBytes(bytes, claims.case_id, synthetic, aliaser)
+  const manifest = ingest.manifest
+  const manifestCheck = validateManifest(manifest)
+  if (manifestCheck.issues.length > 0 || manifestCheck.manifest === null) {
+    throw new R2ContractError(`manifest 自检失败：${manifestCheck.issues.slice(0, 3).join('；')}`)
+  }
+  const manifestLeak = scanManifest(manifest, ingest.raw_values)
+  if (manifestLeak.findings > 0) {
+    throw new R2ContractError(`manifest 泄漏检查未通过（类别：${Object.keys(manifestLeak.categories).join(' / ')}）`)
+  }
+
+  const report = buildReport(ingest, claims)
+  const reportLeak = scanLeaks(JSON.stringify(report), ingest.raw_values)
+  if (reportLeak.findings > 0) {
+    throw new R2ContractError(`prove 输出泄漏检查未通过（类别：${Object.keys(reportLeak.categories).join(' / ')}）`)
+  }
+
+  publishManifest(out, manifest)
+  return { report, manifest, ingest }
+}

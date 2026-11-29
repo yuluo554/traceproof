@@ -18,14 +18,24 @@ DeepSeek Harness (dsh) 桌面端插件：在聊天输入框工具行加一枚「
 
 ---
 
-## R2 主体：Agent 工作过程举证包（目标契约，命令尚未实现）
+## R2 主体：Agent 工作过程举证包（R2.1a 已实现 ingest / prove）
 
 traceproof 的产品主体是**把 Agent「做了什么、改了几轮、哪些承诺没有证据」做成可脱敏分享、
 可独立复核的过程举证包**。差异化是对工作过程的主张覆盖与反证，**不是**对最终文件做缺陷验收
 （那是 `byteproof` 的双边工件验收）。
 
-R2.0 阶段只定义四对象契约与门，`case ingest` / `case prove` / `bundle build` /
-`bundle verify` 四条命令**尚未实现**；单器官 `traceproof check` 的契约不受影响。
+R2.1a 已实现 `case ingest` / `case prove`（**合成日志**打通契约）；`bundle build` /
+`bundle verify` 属 R2.1b，**尚未实现**。真实 Claude/Codex 导出的工具路径仍留 R2.2 验收。
+
+```console
+$ traceproof case ingest --input samples/r2-contract/session.synthetic.jsonl \
+    --case-id tp-r2-synthetic-0001 --out <dir> --synthetic [--alias-key <text>] [--json]
+$ traceproof case prove --input samples/r2-contract/session.synthetic.jsonl \
+    --claims samples/r2-contract/claims.example.json --out <dir> --synthetic \
+    [--alias-key <text>] [--json]
+```
+
+单器官 `traceproof check` 的契约不受影响（十器官、0/1/2/3 语义不变）。
 
 | 对象 | schema | 落盘 | 关键约束 |
 |---|---|---|---|
@@ -57,6 +67,7 @@ R2.0 阶段只定义四对象契约与门，`case ingest` / `case prove` / `bund
 - [`docs/r2-organ-boundaries.md`](docs/r2-organ-boundaries.md)（5/0/5 与适配缺口）
 - `docs/schemas/*.schema.json`（四份 draft-07）
 - `samples/r2-contract/claims.example.json`（`synthetic=true`，不含真实事件）
+- `samples/r2-contract/session.synthetic.jsonl`（`synthetic=true`，含假 email/路径/密钥负控值）
 
 ---
 

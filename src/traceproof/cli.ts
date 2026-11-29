@@ -20,15 +20,27 @@ import { Basis, NodeMissing } from './core/trace-index.js'
 import { ContractError, EXIT_CONTRACT, EXIT_INPUT, EXIT_OK, Report } from './core/ledger.js'
 import { allVerbs, get, VerbMissing, verbToJSON } from './core/registry.js'
 import { loadBuiltin } from './verbs/index.js'
+import { prettyJSON } from './r2/canon.js'
+import { readClaimsFile } from './r2/claims.js'
+import { R2ContractError, R2InputError } from './r2/errors.js'
+import { Aliaser, isValidCaseId, randomAliasKey, scanLeaks } from './r2/ids.js'
+import { ingestFile, scanManifest } from './r2/ingest.js'
+import { validateManifest } from './r2/manifest.js'
+import { proveCase } from './r2/prove.js'
+import { assertOutputDir, discardStaged, publishStaged, writeStaged } from './r2/store.js'
 
 const HELP = `traceproof —— 取证账本引擎
 
 用法：
   traceproof list [--json]                              列出器官
   traceproof check <slug> --input <file|-> [--basis <f>] [--json]
+  traceproof case ingest --input <jsonl> --case-id <id> --out <dir>
+                         [--synthetic] [--alias-key <text>] [--json]
+  traceproof case prove --input <jsonl> --claims <claims.json> --out <dir>
+                        [--synthetic] [--alias-key <text>] [--json]
   traceproof --version
 
-退出码：0 无阻断 / 1 有阻断（refuted）/ 2 输入不合法 / 3 契约违约`
+退出码：0 无阻断 / 1 有阻断（refuted 或必需主张不可判） / 2 输入不合法 / 3 契约违约`
 
 function readJSON(source: string): unknown {
   const text = source === '-' ? readFileSync(0, 'utf8') : readFileSync(source, 'utf8')
@@ -63,6 +75,9 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
   if (command === 'check') {
     return cmdCheck(rest)
+  }
+  if (command === 'case') {
+    return cmdCase(rest)
   }
 
   process.stderr.write(`未知子命令：${command}\n\n${HELP}\n`)
@@ -158,5 +173,189 @@ function cmdCheck(args: readonly string[]): number {
     }
     process.stderr.write(`输入不合法：${(error as Error).message}\n`)
     return EXIT_INPUT
+  }
+}
+
+function cmdCase(args: readonly string[]): number {
+  const sub = args[0]
+  if (sub === 'ingest') return cmdIngest(args.slice(1))
+  if (sub === 'prove') return cmdProve(args.slice(1))
+  process.stderr.write('用法错误：case 需要 ingest / prove\n')
+  return EXIT_INPUT
+}
+
+function aliasKeyOf(value: string | undefined): Buffer {
+  if (value === undefined) return randomAliasKey()
+  if (!value.trim()) throw new R2InputError('--alias-key 不能为空')
+  return Buffer.from(value, 'utf8')
+}
+
+function safeErrorMessage(message: string): string {
+  const leak = scanLeaks(message)
+  if (leak.findings === 0) return message
+  return `（错误信息含敏感类别：${Object.keys(leak.categories).join(' / ')}，已隐去原文）`
+}
+
+function reportR2Error(error: unknown): number {
+  if (error instanceof R2InputError) {
+    process.stderr.write(`输入不合法：${safeErrorMessage(error.message)}\n`)
+    return EXIT_INPUT
+  }
+  if (error instanceof R2ContractError || error instanceof ContractError) {
+    process.stderr.write(`契约违约：${safeErrorMessage(error.message)}\n`)
+    return EXIT_CONTRACT
+  }
+  process.stderr.write('输入不合法：未分类错误（细节不回显）\n')
+  return EXIT_INPUT
+}
+
+function cmdIngest(args: readonly string[]): number {
+  let input: string | undefined
+  let caseId: string | undefined
+  let out: string | undefined
+  let synthetic = false
+  let aliasKey: string | undefined
+  let asJSON = false
+  try {
+    const parsed = parseArgs({
+      args: [...args],
+      allowPositionals: false,
+      options: {
+        input: { type: 'string' },
+        'case-id': { type: 'string' },
+        out: { type: 'string' },
+        synthetic: { type: 'boolean', default: false },
+        'alias-key': { type: 'string' },
+        json: { type: 'boolean', default: false },
+      },
+    })
+    input = parsed.values.input
+    caseId = parsed.values['case-id']
+    out = parsed.values.out
+    synthetic = parsed.values.synthetic === true
+    aliasKey = parsed.values['alias-key']
+    asJSON = parsed.values.json === true
+  } catch (error) {
+    process.stderr.write(`用法错误：${(error as Error).message}\n`)
+    return EXIT_INPUT
+  }
+  if (!input || !caseId || !out) {
+    process.stderr.write('用法错误：case ingest 需要 --input / --case-id / --out\n')
+    return EXIT_INPUT
+  }
+  if (!isValidCaseId(caseId)) {
+    process.stderr.write('契约违约：case_id 非法或为 Windows 保留名\n')
+    return EXIT_CONTRACT
+  }
+  try {
+    assertOutputDir(out)
+    const aliaser = new Aliaser(aliasKeyOf(aliasKey))
+    const result = ingestFile(input, caseId, synthetic, aliaser)
+    const checked = validateManifest(result.manifest)
+    if (checked.issues.length > 0 || checked.manifest === null) {
+      throw new R2ContractError(`manifest 自检失败：${checked.issues.slice(0, 3).join('；')}`)
+    }
+    const leak = scanManifest(result.manifest, result.raw_values)
+    if (leak.findings > 0) {
+      throw new R2ContractError(`泄漏检查未通过（类别：${Object.keys(leak.categories).join(' / ')}）`)
+    }
+    const staged = writeStaged(out, caseId, 'manifest', prettyJSON(result.manifest))
+    try {
+      const recheck = validateManifest(JSON.parse(readFileSync(staged, 'utf8')) as unknown)
+      if (recheck.issues.length > 0 || recheck.manifest === null) {
+        throw new R2ContractError(`暂存件校验失败：${recheck.issues.slice(0, 3).join('；')}`)
+      }
+      publishStaged(out, caseId, 'manifest')
+    } catch (error) {
+      discardStaged(out, caseId, 'manifest')
+      throw error
+    }
+
+    const manifest = result.manifest
+    if (asJSON) {
+      console.log(JSON.stringify(manifest, null, 2))
+    } else {
+      console.log(`traceproof case ingest: ${manifest.case_id} (synthetic=${String(manifest.synthetic)})`)
+      console.log(
+        `source  ${manifest.source.harness} ${manifest.events.lines_total} lines / ${manifest.source.bytes} B / sha256 ${manifest.source.sha256}`,
+      )
+      console.log(
+        `events  parsed=${manifest.events.lines_parsed} blank=${manifest.events.lines_blank} bad=${manifest.events.lines_bad} tools=${manifest.events.tool_use_blocks} pairs=${manifest.events.tool_pairs} unpaired=${manifest.events.tool_unpaired}`,
+      )
+      console.log(
+        `coverage ${manifest.coverage.status} (${manifest.coverage.domains.map((domain) => `${domain.id}=${domain.status}`).join(' ')})`,
+      )
+      console.log(
+        `gaps    ${manifest.gaps.length}${manifest.gaps.length === 0 ? '' : ` (${manifest.gaps.map((gap) => `${gap.code}=${gap.count}`).join(', ')})`}`,
+      )
+      console.log(`manifest ${manifest.case_id}.manifest.json`)
+    }
+    return EXIT_OK
+  } catch (error) {
+    return reportR2Error(error)
+  }
+}
+
+function cmdProve(args: readonly string[]): number {
+  let input: string | undefined
+  let claimsPath: string | undefined
+  let out: string | undefined
+  let synthetic = false
+  let aliasKey: string | undefined
+  let asJSON = false
+  try {
+    const parsed = parseArgs({
+      args: [...args],
+      allowPositionals: false,
+      options: {
+        input: { type: 'string' },
+        claims: { type: 'string' },
+        out: { type: 'string' },
+        synthetic: { type: 'boolean', default: false },
+        'alias-key': { type: 'string' },
+        json: { type: 'boolean', default: false },
+      },
+    })
+    input = parsed.values.input
+    claimsPath = parsed.values.claims
+    out = parsed.values.out
+    synthetic = parsed.values.synthetic === true
+    aliasKey = parsed.values['alias-key']
+    asJSON = parsed.values.json === true
+  } catch (error) {
+    process.stderr.write(`用法错误：${(error as Error).message}\n`)
+    return EXIT_INPUT
+  }
+  if (!input || !claimsPath || !out) {
+    process.stderr.write('用法错误：case prove 需要 --input / --claims / --out\n')
+    return EXIT_INPUT
+  }
+  try {
+    const claims = readClaimsFile(claimsPath)
+    const aliaser = new Aliaser(aliasKeyOf(aliasKey))
+    const result = proveCase(input, claims, out, synthetic, aliaser)
+    const report = result.report
+    if (asJSON) {
+      console.log(JSON.stringify(report, null, 2))
+    } else {
+      console.log(`traceproof case prove: ${report.case_id} (synthetic=${String(report.synthetic)})`)
+      for (const row of report.claims_matrix) {
+        const where =
+          row.evidence_ref === undefined
+            ? `missing=${(row.missing ?? []).join(',')}`
+            : row.evidence_ref.kind === 'node'
+              ? row.evidence_ref.event_id
+              : `${row.evidence_ref.session}#${row.evidence_ref.turn_from}-${row.evidence_ref.turn_to}`
+        console.log(`[${row.status}] ${row.claim_id} — ${row.summary} :: ${where}`)
+      }
+      console.log(`verbs ${report.verbs_run.join(', ')}`)
+      console.log(
+        `合计 ${report.claims_matrix.length} 条（claim=${report.verdict_counts.claim} refuted=${report.verdict_counts.refuted} inconclusive=${report.verdict_counts.inconclusive} not_checked=${report.verdict_counts.not_checked}）`,
+      )
+      console.log(`manifest ${report.case_id}.manifest.json`)
+    }
+    return report.exit_code
+  } catch (error) {
+    return reportR2Error(error)
   }
 }

@@ -106,15 +106,32 @@ VerbMissing: 未注册的器官：no-such          # 退出码 3
 其中「脱敏前置」这条是**结构性**验证：证据里的敏感键在 `makeRecord` 返回时就已是 `MASK`，
 并且序列化后的账本里搜不到原始值。
 
-## 10. R2 主体（目标契约，命令尚未实现）
+## 10. R2 主体（R2.1a 已实现 ingest / prove）
 
-本页 §1–§9 描述的是**单器官 `check`** 的契约，R2 不改它。产品主体已转为
+本页 §1–§9 描述的是**单器官 `check`** 的契约，R2 不改它。产品主体是
 **Agent 工作过程举证包**：`case ingest → case prove → bundle build → bundle verify`，
 四对象为 trace-manifest / claims / evidence-bundle / bundle-verify。
+
+R2.1a 已实现前两条命令（**合成日志**打通契约；真实日志留 R2.2）：
+
+```console
+$ traceproof case ingest --input samples/r2-contract/session.synthetic.jsonl \
+    --case-id tp-r2-synthetic-0001 --out <dir> --synthetic [--alias-key <text>] [--json]
+$ traceproof case prove --input samples/r2-contract/session.synthetic.jsonl \
+    --claims samples/r2-contract/claims.example.json --out <dir> --synthetic \
+    [--alias-key <text>] [--json]
+```
+
+- `ingest` 只读 JSONL，三投影同源，别名化先于入账，先写 `.staging` 再发布
+  `<case_id>.manifest.json`；泄漏检查 `findings=0` 才发布。
+- `prove` 校验 claims schema/digest/必需 5 对，运行 `rework-evidence` /
+  `session-replay` / `tool-ops-attribution`；矩阵四态只到 stdout/`--json`，
+  落盘只允许 manifest。`agent-conflict` / `pipeline-run` 不在本批，判 `not_checked`。
+- `bundle build` / `bundle verify` 属 R2.1b，尚未实现；不得把 prove 矩阵当作
+  bundle 或真实日志复核结论。
 
 - 四对象、四态判定、聚合退出码与文件名/ID 规则：[`r2-traceproof-contract.md`](r2-traceproof-contract.md)
 - 真实 Claude 导出的只读实测、解析缺口与敏感负控：[`r2-session-gate.md`](r2-session-gate.md)
 - 器官三分 5/0/5 与时间线适配缺口：[`r2-organ-boundaries.md`](r2-organ-boundaries.md)
 
-四条命令在 R2.1 才实现；R2.0 只提交契约、schema 与真实格式适配样本，
-`bin/traceproof` 的入口与 `list`/`check` 行为保持原样。
+`bin/traceproof` 的 `list` / `check` 行为保持原样（十器官、0/1/2/3 语义不变）。

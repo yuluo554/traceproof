@@ -194,8 +194,9 @@ claims 对齐/四态计数/`scope` 可解析/缺席型 `claim` 必须有完整�
    `not_applicable`（无多 agent 场景）或 `partial`（声明了多 agent 但缺导出）。
    `agent-conflict` 的缺席型 `claim` 需要 `multi-agent=complete` 且覆盖全部声明参与方；
    单会话下必须 `not_checked`/`inconclusive`。这不因「0 次写入」而放宽。
-3. **本阶段只证契约 + 格式适配**：事件计数、类型映射、坏行/未知行、指纹、
-   缺口与四态矩阵在真实导出上闭合；`case ingest/prove/build/verify` 仍是目标契约。
+3. **R2.0 只证契约 + 格式适配**：事件计数、类型映射、坏行/未知行、指纹、
+   缺口与四态矩阵在真实导出上闭合；R2.1a 才实现 `case ingest` / `case prove`
+   （合成日志），`bundle build/verify` 仍属 R2.1b。
 4. **R2.2 硬门（不变）**：产品实现必须能用**真实 Claude 或 Codex 导出**重跑，
    跨会话排序、删除/修改事件被检出、脱敏后仍可定位；若只能读合成 JSON，则停止扩张
    并提交归档建议。R2.0 不预支该结论。
@@ -203,4 +204,26 @@ claims 对齐/四态计数/`scope` 可解析/缺席型 `claim` 必须有完整�
    `raw_trace_present=false`，因此 `full_recompute=false`。`full_recompute` 路径
    （有原始日志、真正重跑器官）留到 R2.2 用第二环境实测。
 6. **样本对象不入仓**：manifest/claims/bundle/verify 的真实派生件只在 `%TEMP%`；
-   仓库只保留 schema、契约文档、器官边界与合成 claims 样例。
+   仓库只保留 schema、契约文档、器官边界与合成样例（claims + session）。
+
+## 9. R2.1a 实现口径（合成日志，2026-11-29）
+
+R2.1a 新增两条产品命令，**只用合成日志**打通契约；本节不改变 §8 的真实输入硬门。
+
+```console
+$ traceproof case ingest --input samples/r2-contract/session.synthetic.jsonl \
+    --case-id tp-r2-synthetic-0001 --out <dir> --synthetic --alias-key <text> [--json]
+$ traceproof case prove --input samples/r2-contract/session.synthetic.jsonl \
+    --claims samples/r2-contract/claims.example.json --out <dir> --synthetic \
+    --alias-key <text> [--json]
+```
+
+- `ingest`：读取前后 sha/字节一致；`claude`/`codex` 识别；三投影同源；
+  事件/配对/六域/指纹/`gaps[]` 进入 manifest；别名化先于入账；`.staging` 先写、
+  schema+digest+泄漏检查通过后才发布 `<case_id>.manifest.json`。
+- `prove`：claims schema/digest/必需 5 对；从同一份读取运行
+  `rework-evidence` / `session-replay` / `tool-ops-attribution`；矩阵四态只到
+  stdout/`--json`，落盘只允许 manifest。`agent-conflict` / `pipeline-run`
+  本批不运行，对应主张为 `not_checked` + `missing[]`。
+- **矩阵不是 bundle**：本批不产 `bundle build/verify`；`synthetic=true` 只表示
+  输入是合成件，不表示真实导出已完成复核。真实导出 R2.2 仍必须按 §8 重跑。

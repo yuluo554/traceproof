@@ -1,10 +1,25 @@
-# traceproof R2 · 过程举证包契约（R2.0）
+# traceproof R2 · 过程举证包契约（R2.0，R2.1a 实现 ingest/prove）
 
-> 本页是 R2.0 阶段的**目标契约**：`case ingest` / `case prove` / `bundle build` /
-> `bundle verify` 四条产品命令**尚未实现**。R2.0 只定义四对象、脱敏前置、四态判定、
-> 聚合退出码与文件名规则，并用一份真实会话导出证明格式适配可行。
+> 本页是 R2 过程举证包的契约。R2.0 定义四对象、脱敏前置、四态判定、聚合退出码
+> 与文件名规则，并用一份真实会话导出证明格式适配可行。**R2.1a 已实现
+> `case ingest` 与 `case prove`**（合成日志 + 三个核心 verb）；
+> `bundle build` / `bundle verify` 属 R2.1b，尚未实现。
 > 单器官 `traceproof check <slug>` 的契约（账本三态、痕迹节点、退出码 0/1/2/3）
 > 不受本页影响，仍以 [`traceproof.md`](traceproof.md) 为准。
+
+## 0. R2.1a 实现状态
+
+| 命令 | 状态 | 说明 |
+|---|---|---|
+| `case ingest` | **已实现** | 只读 JSONL；harness `claude`/`codex`；三投影同源；别名前置于入账；`.staging` 校验后发布 `<case_id>.manifest.json` |
+| `case prove` | **已实现** | claims schema/digest/必需 5 对；运行 `rework-evidence` / `session-replay` / `tool-ops-attribution`；矩阵只到 stdout/`--json`；落盘只允许 manifest |
+| `bundle build` | 未实现（R2.1b） | 不在 R2.1a 范围 |
+| `bundle verify` | 未实现（R2.1b） | 不在 R2.1a 范围 |
+
+R2.1a 的输入是合成日志 `samples/r2-contract/session.synthetic.jsonl`
+（`synthetic=true`，含假 email/绝对路径/密钥负控值）；**真实日志不入仓**。
+`agent-conflict` / `pipeline-run` 不在 prove 的三个 verb 内，对应主张必须是
+`not_checked` 并写明 `missing[]`，不得用「本会话 0 写入」改写成长缺结论。
 
 ## 1. 一句话与边界
 
@@ -238,3 +253,29 @@ R2 聚合层**调用**器官，不复制规则：
 - schema：`docs/schemas/trace-manifest.schema.json`、`claims.schema.json`、
   `evidence-bundle.schema.json`、`bundle-verify.schema.json`
 - 合成 claims 样例：`samples/r2-contract/claims.example.json`（`synthetic=true`，不含真实事件）
+- 合成会话样例：`samples/r2-contract/session.synthetic.jsonl`（`synthetic=true`）
+
+## 12. R2.1a 实现边界与已知缺口
+
+1. **只证契约 + 合成适配**：`case ingest` / `case prove` 已在合成 JSONL 上打通
+   manifest、三投影、三个核心 verb 与四态矩阵；真实 Claude/Codex 导出的工具路径
+   仍留 R2.2 验收，不得据此声称本批已复核真实导出。
+2. **prove 只跑三个 verb**：`agent-conflict` / `pipeline-run` 不在本批范围；
+   对应主张只能是 `not_checked` + `missing[]`。单会话导出下 `agent-conflict`
+   的缺席型主张即使断言「无冲突」也不得判 `claim`。
+3. **bundle build / verify 未实现**：R2.1a 的 prove 不写 bundle/verify，也不在
+   out 目录写矩阵文件；矩阵只在 stdout / `--json`。`bundle build` / `bundle verify`
+   与完整 `full_recompute` 路径属 R2.1b。
+4. **缺席型 claim 的覆盖门**：`rework` / `episode` / `totals` 的缺席型主张要求
+   对应六域为 `complete`；覆盖不完整（含无工具事件导致的 `not_applicable`）时
+   必须 `inconclusive` + `missing[]`，不得默认通过。
+5. **脱敏负控**：合成样本内的假 email、Windows 绝对路径、`sk-` 形态密钥原值
+   在 manifest / prove 输出 / timeline 中零出现；泄漏检查 `findings=0` 才发布。
+   别名 key 不进任何对象，同 key 可对账、不同 key 跨包不可关联。
+6. **不改单器官判定**：R2.1a 未改任何 verb 的 `evaluate`、`traceproof check`
+   语义或十器官清单。
+7. **prove 的 `expect` 键闭集**（本阶段能判定的机器期望；其它键 → 3，不猜）：
+   - `rework-evidence`：`edits`（上限/下限随 `assertion_kind`）、`edits_min`、`rework`（`present` / `none`）；
+   - `session-replay`：`episodes`、`episodes_min`、`status`（`verified_by_run` / `ended_without_pass`）；
+   - `tool-ops-attribution`：`tool_calls`、`tool_calls_min`、`calls_error`、`failures_min`、`failure_rate`、`recovered`；
+   - `agent-conflict` / `pipeline-run`：`conflict` / `run` 仅作占位；本批不运行，结论固定 `not_checked`。

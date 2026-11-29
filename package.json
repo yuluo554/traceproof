@@ -18,6 +18,7 @@
     "lib",
     "cordis.patch.yml",
     "data",
+    "docs/schemas",
     "CHANGELOG.md"
   ],
   "bin": {

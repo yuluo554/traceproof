@@ -46,6 +46,11 @@
 （`not_applicable` / `partial`）与矩阵的 `not_checked` / `inconclusive`
 必须逐条写出，这就是本产品的交付缺口语义。
 
+**R2.1a 的 prove 只调用三个 verb**：`rework-evidence` / `session-replay` /
+`tool-ops-attribution` 已由 `case prove` 消费同一份读取；`agent-conflict` /
+`pipeline-run` 尚未进入 prove，对应主张必须是 `not_checked` + `missing[]`
+（`multi-agent-export` / `pipeline-events`），不得因为「本会话 0 写入」判 `claim`。
+
 **多 agent 的门不能靠单会话凑**：`multi-agent=complete` 要求 ≥2 个可区分
 agent/session/workspace 且写入集合可解析；单会话只能是 `not_applicable` 或 `partial`。
 因此 `agent-conflict` 的缺席型主张（“跨工作区无冲突”）在单会话导出下必须是
