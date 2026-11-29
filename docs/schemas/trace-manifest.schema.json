@@ -181,6 +181,20 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "status", "observed"],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "id": { "const": "multi-agent" },
+              "status": { "const": "complete" }
+            },
+            "required": ["id", "status"]
+          },
+          "then": {
+            "properties": { "observed": { "minimum": 2 } }
+          }
+        }
+      ],
       "properties": {
         "id": {
           "enum": [

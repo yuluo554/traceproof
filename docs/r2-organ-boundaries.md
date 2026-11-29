@@ -39,12 +39,18 @@
 | `rework-evidence` | `records` 投影（行号有序，先别名化） | 是：0 次编辑 → `no-rework` 判 `claim` | 版本链/`project_files` 需基线镜像；包内不含代码 |
 | `session-replay` | `records` + `repo.files` 基线 | 否：`repo.files` 不在分享包内 → `not_checked` | 修复前镜像的来源与最小化（不能整仓入包） |
 | `tool-ops-attribution` | `opslens.events/1` 投影 | 否：0 个工具事件 | `status`/`tokens`/`duration_ms` 的缺省与 `call_id` 配对 |
-| `agent-conflict` | 多会话写入集合 | 否：单会话、0 写入 | 多会话导出的会话分组与工作区别名 |
+| `agent-conflict` | 多会话写入集合 | 否：单会话、0 写入 → `multi-agent` 域 `not_applicable`，`no-cross-agent-conflict` 判 `not_checked` | 多会话导出的会话分组与工作区别名；≥2 个可区分 agent/workspace 才能让该域 `complete` |
 | `pipeline-run` | 流水线事件 | 否：Claude 导出无 `pipeline-run/*` 事件类 | 事件类来源与映射（不得凭空补零） |
 
 「否」不是缺陷掩饰：manifest 的 `gaps[]`、bundle 的 `coverage.domains`
 （`not_applicable` / `partial`）与矩阵的 `not_checked` / `inconclusive`
 必须逐条写出，这就是本产品的交付缺口语义。
+
+**多 agent 的门不能靠单会话凑**：`multi-agent=complete` 要求 ≥2 个可区分
+agent/session/workspace 且写入集合可解析；单会话只能是 `not_applicable` 或 `partial`。
+因此 `agent-conflict` 的缺席型主张（“跨工作区无冲突”）在单会话导出下必须是
+`not_checked`/`inconclusive`，**不能**因为“本会话 0 次写入”就判 `claim`。
+把断言改写成“本会话内无并发改动”等于换掉 verb/域，不属于同一条主张。
 
 ## 4. 边界纪律
 

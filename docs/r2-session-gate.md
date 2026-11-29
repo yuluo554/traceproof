@@ -79,8 +79,9 @@
 | `no_tool_events` | 1 | 导出无任何 `tool_use`/`tool_result`，工具与文件变更域为空 |
 
 这些缺口进入 manifest，也进入 bundle 的 `coverage.domains`：
-`pipeline-runs` 标 `not_applicable`（Claude 导出没有 `pipeline-run/*` 事件类），
-其余五域 `complete`，因此 `coverage.status=partial`。
+`pipeline-runs` 标 `not_applicable`（Claude 导出没有 `pipeline-run/*` 事件类）；
+`multi-agent` 也标 `not_applicable`（`observed=1`，单会话导出没有第二个可区分 agent/workspace）；
+其余四域 `complete`，因此 `coverage.status=partial`。
 
 ## 5. 由真实事件派生的过程主张（临时样例，`%TEMP%`）
 
@@ -92,15 +93,20 @@
 |---|---|---|---|
 | `failure-handled` | 存在工具调用与结果配对（失败已处理） | 0 次工具调用、0 对 | **`refuted`** |
 | `no-rework` | 没有对任何文件写入/编辑 | 0 条文件变更事件 | **`claim`** |
-| `no-cross-agent-conflict` | 无跨工作区同文件冲突 | 1 会话、0 次写入 | **`claim`** |
+| `no-cross-agent-conflict` | 无跨工作区同文件冲突 | 单会话导出，没有第二个 agent/workspace | **`not_checked`** |
 | `pipeline-green` | 流水线运行 `completed` | 导出无 `pipeline-run` 事件类 | **`inconclusive`** |
 | `fixed-and-green` | 已修复且同一测试转绿 | 无测试运行事件、包内无修复前镜像 | **`not_checked`** |
 
-四态各至少出现一次：`claim` 2 / `refuted` 1 / `inconclusive` 1 / `not_checked` 1；
+四态各至少出现一次：`claim` 1 / `refuted` 1 / `inconclusive` 1 / `not_checked` 2；
 聚合 `exit_code=1`，bundle `status=blocked`。
 
 - `refuted` 的证据是**完整覆盖窗口**（`scope`：会话别名 + `turn 0..1`）上的缺席，
   不是「没有节点」——无节点/无窗口的 `refuted` 会被 schema 之外的语义检查拒绝（负例 07）。
+- **单会话不能证明跨 agent 无冲突**：`multi-agent=complete` 要求 ≥2 个可区分
+  agent/session/workspace 且写入集合可解析；本样本只有 1 个会话，故该域为
+  `not_applicable`，`no-cross-agent-conflict` 只能 `not_checked`
+  （`missing:["multi-agent-export"]`），断言措辞不放宽成「单会话内无冲突」。
+  这是审计退回后修正的证明跳跃，`claim` 数由 2 降到 1 是正确结果。
 - `not_checked` 与 `inconclusive` 必须带 `missing[]`：
   前者是「本 case 没跑这个 verb」，后者是「跑了但证据域不可判定」，两者不混用。
 - 该样本证明的是**契约与真实格式适配**：真实导出的计数、指纹、缺口、四态矩阵
@@ -153,7 +159,9 @@ negative 09 bundle raw_included true                   REJECTED (schema: False w
 negative 10 bundle status final                        REJECTED (schema: 'final' is not one of ['draft', 'candidate', 'blocked'])
 negative 11 verify trusts bundle results               REJECTED (schema: False was expected)
 negative 12 claims case_id CON                         REJECTED (schema: 'CON' should not be valid under {'pattern': ...})
-negatives: 12/12 rejected
+negative 13 manifest multi-agent complete with one session REJECTED (schema: 1 is less than the minimum of 2)
+negative 14 bundle agent-conflict claim without multi-agent coverage REJECTED (semantic: absence claim no-cross-agent-conflict without a complete coverage window)
+negatives: 14/14 rejected
 filename no colon: PASS
 filename four suffixes / one basename: PASS
 filename same basename: PASS
@@ -171,23 +179,28 @@ filename checks: 4/4 pass
 RESULT: ALL CHECKS PASSED
 ```
 
-语义检查（独立于 schema）逐项覆盖：manifest 行账与六域完备、claims 必需覆盖与
-verb↔域一致、bundle digest/事件 ID 唯一/矩阵与 claims 对齐/四态计数/`scope` 可解析/
-状态与退出码一致、verify 的 `bundle_digest` 与文件 sha 复算、无原始日志时不得宣称
-`full_recompute`。
+语义检查（独立于 schema）逐项覆盖：manifest 行账与六域完备、`multi-agent=complete`
+要求 `observed>=2`、claims 必需覆盖与 verb↔域一致、bundle digest/事件 ID 唯一/矩阵与
+claims 对齐/四态计数/`scope` 可解析/缺席型 `claim` 必须有完整覆盖窗口且不得超出
+`multi-agent` 域、状态与退出码一致、verify 的 `bundle_digest` 与文件 sha 复算、
+无原始日志时不得宣称 `full_recompute`。
 
 ## 8. 已知边界与 R2.2 硬门
 
 1. **本机真实导出没有工具事件**：两份都是 API 失败会话，`tool_use`/`tool_result` 均为 0。
    因此「工具调用配对、文件变更、测试运行」三条真实路径**未被真实输入跑通**，
    只被 schema/语义规则与合成样例覆盖。不得据此声称 R2.2 已完成。
-2. **本阶段只证契约 + 格式适配**：事件计数、类型映射、坏行/未知行、指纹、
+2. **单会话不能证明跨 agent 无冲突**：本样本 `events.sessions=1`，`multi-agent` 域只能是
+   `not_applicable`（无多 agent 场景）或 `partial`（声明了多 agent 但缺导出）。
+   `agent-conflict` 的缺席型 `claim` 需要 `multi-agent=complete` 且覆盖全部声明参与方；
+   单会话下必须 `not_checked`/`inconclusive`。这不因「0 次写入」而放宽。
+3. **本阶段只证契约 + 格式适配**：事件计数、类型映射、坏行/未知行、指纹、
    缺口与四态矩阵在真实导出上闭合；`case ingest/prove/build/verify` 仍是目标契约。
-3. **R2.2 硬门（不变）**：产品实现必须能用**真实 Claude 或 Codex 导出**重跑，
+4. **R2.2 硬门（不变）**：产品实现必须能用**真实 Claude 或 Codex 导出**重跑，
    跨会话排序、删除/修改事件被检出、脱敏后仍可定位；若只能读合成 JSON，则停止扩张
    并提交归档建议。R2.0 不预支该结论。
-4. **verify 只有 `bundle_integrity_only`**：真实样本的 verify 声明
+5. **verify 只有 `bundle_integrity_only`**：真实样本的 verify 声明
    `raw_trace_present=false`，因此 `full_recompute=false`。`full_recompute` 路径
    （有原始日志、真正重跑器官）留到 R2.2 用第二环境实测。
-5. **样本对象不入仓**：manifest/claims/bundle/verify 的真实派生件只在 `%TEMP%`；
+6. **样本对象不入仓**：manifest/claims/bundle/verify 的真实派生件只在 `%TEMP%`；
    仓库只保留 schema、契约文档、器官边界与合成 claims 样例。

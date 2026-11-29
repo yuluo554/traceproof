@@ -94,6 +94,11 @@
 
 `coverage.status`：六域全 `complete` 才是 `complete`，否则 `partial`。
 
+**`multi-agent` 域的 `complete` 门槛**：至少要有 **≥2 个可区分 agent/session/workspace**
+的导出，并且各自的写入集合可解析。schema 对 `multi-agent` + `complete` 强制
+`observed >= 2`。单会话导出只能是 `not_applicable`（没有多 agent 场景）或
+`partial`（声明了多 agent 但缺导出）——不能因为「本会话没写入」就标 `complete`。
+
 ## 5. claims
 
 | 字段 | 约束 |
@@ -152,6 +157,12 @@
 
 **缺席不是无证据**：缺失型主张（如「没有返工」）只有在覆盖窗口完整时才能判 `claim`；
 覆盖不完整就降级 `inconclusive`，不得默认通过。
+
+**`agent-conflict` 的缺席型主张另有更严的门**：「跨工作区无冲突」只有在
+`multi-agent=complete`（≥2 个可区分 agent/workspace，写入集合可解析）且覆盖窗口覆盖
+**全部声明参与方**时才能判 `claim`。单会话导出下该主张必须 `not_checked`
+（`missing:["multi-agent-export"]`）或 `inconclusive`；不得把断言缩小成
+「本会话内无冲突」再判 `claim`（那会换掉 verb/域，而不是同一条主张）。
 
 ### 6.3 聚合与状态一致性
 
