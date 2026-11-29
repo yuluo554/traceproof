@@ -3,7 +3,8 @@
  *
  * 锁：
  *  - build 复用 prove 的同一读取/矩阵，只组装 + 校验 + staging 发布；
- *  - blocked 包如实 blocked/exit1，candidate 包 exit0（合成自检 3/5 claims）；
+ *  - blocked 包如实 blocked/exit1；任何 claims（含 synthetic）都强制 5/5，
+ *    3/5 → 3；candidate 路径留 R2.3 五 verb 接齐后再测；
  *  - verify 的 integrity 与 semantics 分开、第一处分歧、无 raw 只能
  *    `bundle_integrity_only`、full_recompute 必须写明 organs；
  *  - 篡改（digest/timeline/matrix/claims/raw sha）→ mismatch/exit1；
@@ -32,11 +33,9 @@ import { objectName } from '../lib/traceproof/r2/store.js'
 import {
   ALIAS_KEY,
   CLAIMS_JSON,
-  CONNECTED_CLAIMS_JSON,
   SAMPLE_CASE_ID,
   SAMPLE_JSONL,
   captureMain,
-  connectedClaims,
   readJson,
   rehashClaims,
   runtimeSensitiveSampleText,
@@ -106,12 +105,22 @@ async function buildBlocked() {
   return { dir, out, bundle: readJson(bundlePath(out)) }
 }
 
-async function buildCandidate() {
-  const dir = tempDir('r2-bundle-candidate-')
-  const out = join(dir, 'out')
-  const { code, stderr } = await bundleBuild(SAMPLE_JSONL, CONNECTED_CLAIMS_JSON, out)
-  assert.equal(code, 0, stderr)
-  return { dir, out, bundle: readJson(bundlePath(out)) }
+/** 3/5 claims：只用于「应拒绝」负例，不进入 samples。 */
+function threeOfFiveClaims() {
+  const claims = sampleClaims()
+  claims.coverage_policy.required_checks = claims.coverage_policy.required_checks.filter(
+    (item) => item.verb !== 'agent-conflict' && item.verb !== 'pipeline-run',
+  )
+  claims.claims = claims.claims.filter(
+    (item) => item.verb !== 'agent-conflict' && item.verb !== 'pipeline-run',
+  )
+  return rehashClaims(claims)
+}
+
+function writeThreeOfFiveClaims(dir) {
+  const path = join(dir, 'claims.three-of-five.json')
+  writeJson(path, threeOfFiveClaims())
+  return path
 }
 
 test('bundle build: 合成样本 5 对 claims → blocked/exit1，schema/digest/矩阵/时间线/覆盖/摘要闭合', async () => {
@@ -148,21 +157,14 @@ test('bundle build: 合成样本 5 对 claims → blocked/exit1，schema/digest/
   assert.deepEqual(validateBundleSemantics(bundle, context), [])
 })
 
-test('bundle build: connected claims（3/5 合成自检）→ candidate/exit0，矩阵全 claim', async () => {
-  const { out, bundle } = await buildCandidate()
-  assert.equal(bundle.status, 'candidate')
-  assert.equal(bundle.exit_code, 0)
-  assert.deepEqual(
-    bundle.claims_matrix.map((row) => row.status),
-    ['claim', 'claim', 'claim'],
-  )
-  assert.deepEqual(bundle.evidence_summary.verdict_counts, { claim: 3, refuted: 0, inconclusive: 0, not_checked: 0 })
-  assert.ok(bundle.limits.some((line) => line.includes('3/5')))
-  assert.equal(bundle.digest, contentDigest(omitKey(bundle, 'digest')))
-  assert.deepEqual(validateNamed('evidence-bundle', bundle), [])
-  const checked = validateBundle(bundle, contextFor(connectedClaims()))
-  assert.deepEqual(checked.issues, [])
-  assert.equal(readFileSync(bundlePath(out), 'utf8').includes('"status": "candidate"'), true)
+test('bundle build: 3/5 claims（含 --synthetic）→ 3，不缩小分母', async () => {
+  const dir = tempDir('r2-bundle-threeofive-')
+  const claims = writeThreeOfFiveClaims(dir)
+  for (const synthetic of [true, false]) {
+    const { code, stderr } = await bundleBuild(SAMPLE_JSONL, claims, join(dir, `out-${synthetic}`), { synthetic })
+    assert.equal(code, 3, stderr)
+    assert.match(stderr, /required_checks|五对/)
+  }
 })
 
 test('bundle build: 同输入同 alias-key 两次字节一致', async () => {
@@ -245,13 +247,6 @@ test('bundle build: 只读会话的缺席型 claim 用 scope，bundle 校验通�
   assert.deepEqual(validateBundle(bundle, context).issues, [])
 })
 
-test('bundle build: 部分 claims 未带 --synthetic → 3（严格 5 对）', async () => {
-  const dir = tempDir('r2-bundle-partial-')
-  const { code, stderr } = await bundleBuild(SAMPLE_JSONL, CONNECTED_CLAIMS_JSON, join(dir, 'out'), { synthetic: false })
-  assert.equal(code, 3)
-  assert.match(stderr, /required_checks/)
-})
-
 test('bundle build: --synthetic 与 claims.synthetic 不一致 → 3', async () => {
   const dir = tempDir('r2-bundle-syn-')
   const { code, stderr } = await bundleBuild(SAMPLE_JSONL, CLAIMS_JSON, join(dir, 'out'), { synthetic: false })
@@ -327,17 +322,6 @@ test('bundle verify: 无原始日志/claims → bundle_integrity_only，blocked 
   assert.deepEqual(readdirSync(join(verifyOut, '.staging')), [])
 })
 
-test('bundle verify: candidate 包无原始日志 → match/exit0', async () => {
-  const { out } = await buildCandidate()
-  const verifyOut = join(out, 'verify')
-  const { code, stdout, stderr } = await bundleVerify(bundlePath(out), verifyOut)
-  assert.equal(code, 0, stderr)
-  const report = JSON.parse(stdout)
-  assert.equal(report.scope, 'bundle_integrity_only')
-  assert.equal(report.result, 'match')
-  assert.equal(report.exit_code, 0)
-})
-
 test('bundle verify: input+claims+manifest → full_recompute，blocked 包 match/exit1', async () => {
   const { out } = await buildBlocked()
   const verifyOut = join(out, 'verify')
@@ -363,18 +347,16 @@ test('bundle verify: input+claims+manifest → full_recompute，blocked 包 matc
   assert.deepEqual(validateVerify(report, { bundle, actualBundleSha256: report.input_declaration.bundle_sha256 }), [])
 })
 
-test('bundle verify: input+部分 claims → full_recompute candidate/exit0', async () => {
-  const { out } = await buildCandidate()
-  const verifyOut = join(out, 'verify')
-  const { code, stdout, stderr } = await bundleVerify(bundlePath(out), verifyOut, {
+test('bundle verify: 3/5 claims 作为 --claims → 3，不进入语义比较', async () => {
+  const dir = tempDir('r2-bundle-v3of5-')
+  const { out } = await buildBlocked()
+  const claims = writeThreeOfFiveClaims(dir)
+  const { code, stderr } = await bundleVerify(bundlePath(out), join(out, 'v'), {
     input: SAMPLE_JSONL,
-    claims: CONNECTED_CLAIMS_JSON,
+    claims,
   })
-  assert.equal(code, 0, stderr)
-  const report = JSON.parse(stdout)
-  assert.equal(report.scope, 'full_recompute')
-  assert.equal(report.result, 'match')
-  assert.equal(report.exit_code, 0)
+  assert.equal(code, 3)
+  assert.match(stderr, /required_checks|五对/)
 })
 
 test('bundle verify: 与 bundle/manifest 同目录发布 verify，目录白名单通过', async () => {
@@ -497,24 +479,24 @@ test('bundle verify: 改被引用 event_id（重封）→ semantics 首分歧 ev
 })
 
 test('bundle verify: 重封矩阵 status + 全量重算 → semantics 首分歧 claims_matrix[i].status', async () => {
-  const { out } = await buildCandidate()
+  const { out } = await buildBlocked()
   const bundle = readJson(bundlePath(out))
-  const row = bundle.claims_matrix.find((item) => item.claim_id === 'synthetic-rework-present')
+  const row = bundle.claims_matrix.find((item) => item.claim_id === 'synthetic-fixed-and-green')
   row.status = 'refuted'
-  bundle.evidence_summary.verdict_counts = { claim: 2, refuted: 1, inconclusive: 0, not_checked: 0 }
+  bundle.evidence_summary.verdict_counts = { claim: 1, refuted: 2, inconclusive: 0, not_checked: 2 }
   bundle.status = 'blocked'
   bundle.exit_code = 1
   resign(bundle)
   writeJson(bundlePath(out), bundle)
   const { code, stdout } = await bundleVerify(bundlePath(out), join(out, 'v'), {
     input: SAMPLE_JSONL,
-    claims: CONNECTED_CLAIMS_JSON,
+    claims: CLAIMS_JSON,
   })
   assert.equal(code, 1)
   const report = JSON.parse(stdout)
   assert.equal(report.integrity.status, 'ok')
   assert.equal(report.semantics.status, 'mismatch')
-  assert.equal(report.semantics.first_divergence.path, 'claims_matrix[0].status')
+  assert.equal(report.semantics.first_divergence.path, 'claims_matrix[1].status')
 })
 
 test('bundle verify: 改 verdict_counts（重封）→ semantics 计数不一致', async () => {
@@ -557,14 +539,19 @@ test('bundle verify: 改 redaction.policy_id（重封）→ semantics 脱敏政�
   assert.equal(report.semantics.first_divergence.path, 'redaction.policy_id')
 })
 
-test('bundle verify: 提供不同 claims → semantics 矩阵与 claims 不等', async () => {
+test('bundle verify: 提供 5/5 但 claim_id 不同的 claims → semantics 矩阵与 claims 不等', async () => {
+  const dir = tempDir('r2-bundle-otherclaims-')
+  const claims = sampleClaims()
+  claims.claims[0].claim_id = 'synthetic-no-rework-x'
+  const path = join(dir, 'claims.other.json')
+  writeJson(path, rehashClaims(claims))
   const { out } = await buildBlocked()
-  const { code, stdout } = await bundleVerify(bundlePath(out), join(out, 'v'), { claims: CONNECTED_CLAIMS_JSON })
+  const { code, stdout } = await bundleVerify(bundlePath(out), join(out, 'v'), { claims: path })
   assert.equal(code, 1)
   const report = JSON.parse(stdout)
   assert.equal(report.integrity.status, 'ok')
   assert.equal(report.semantics.status, 'mismatch')
-  assert.equal(report.semantics.first_divergence.path, 'claims_matrix')
+  assert.equal(report.semantics.first_divergence.path, 'claims_matrix[0].claim_id')
 })
 
 test('bundle verify: 不同原始日志 + manifest → integrity 首分歧 raw_trace_sha256', async () => {
@@ -874,12 +861,37 @@ test('schema: build 产物与 verify 产物均通过 draft-07 子集', async () 
   assert.deepEqual(validateNamed('bundle-verify', report), [])
 })
 
-test('claims: connected 样例通过 schema/digest 与部分覆盖校验', () => {
-  const claims = connectedClaims()
+test('claims: 3/5 required_checks 即使 synthetic 也被拒绝（denominator invariant）', () => {
+  const claims = threeOfFiveClaims()
+  // schema 允许 1..5；语义硬门要求恰好 5 对，不设 synthetic 例外。
   assert.deepEqual(validateNamed('claims', claims), [])
-  const checked = validateClaims(claims, { allowPartialRequiredChecks: true })
-  assert.equal(checked.claims.length, 3)
   assert.throws(() => validateClaims(claims), /required_checks|五对/)
+})
+
+test('bundle: buildBundle 拒绝 3/5 claims（denominator invariant）', async () => {
+  const ingest = ingestBytes(sampleBytes(), SAMPLE_CASE_ID, true, new Aliaser(ALIAS_KEY))
+  const report = JSON.parse(
+    (
+      await captureMain([
+        'case',
+        'prove',
+        '--input',
+        SAMPLE_JSONL,
+        '--claims',
+        CLAIMS_JSON,
+        '--out',
+        join(tempDir('r2-bundle-prove-3of5-'), 'out'),
+        '--synthetic',
+        '--alias-key',
+        ALIAS_KEY,
+        '--json',
+      ])
+    ).stdout,
+  )
+  assert.throws(
+    () => buildBundle({ report, manifest: ingest.manifest, ingest }, threeOfFiveClaims()),
+    /required_checks|五对/,
+  )
 })
 
 test('bundle: 直接 buildBundle 与 CLI 产物 digest 一致（同一读取）', async () => {

@@ -11,7 +11,7 @@
  */
 
 import type { ClaimsObject } from './claims.js'
-import { DOMAIN_OF_PAIR } from './claims.js'
+import { DOMAIN_OF_PAIR, REQUIRED_CHECKS } from './claims.js'
 import { contentDigest, omitKey } from './canon.js'
 import { R2ContractError } from './errors.js'
 import { isValidCaseId, scanLeaks } from './ids.js'
@@ -117,9 +117,6 @@ const LIMITS_BASE = [
   '不采信包内自述数字作为复核输入；缺席型 claim 仅在对应证据域 complete 时成立。',
 ] as const
 
-const PARTIAL_LIMIT =
-  '合成自检样本仅声明 3/5 必需检查；不是交付用 claims，不得据此缩小交付分母。'
-
 function plain<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
 }
@@ -147,8 +144,38 @@ function blockingOf(rows: readonly BundleRow[]): boolean {
   )
 }
 
-/** 组装 evidence-bundle；不写盘，不抛业务错误（校验由调用方做）。 */
+/** denominator invariant：任何 bundle 都基于 5/5 claims，不设 synthetic 例外。 */
+export function claimsDenominatorIssues(claims: ClaimsObject): BundleValidationIssue[] {
+  const issues: BundleValidationIssue[] = []
+  const requiredKeys = claims.coverage_policy.required_checks.map((item) => `${item.verb}/${item.check}`)
+  const canonicalKeys = REQUIRED_CHECKS.map((item) => `${item.verb}/${item.check}`)
+  if (
+    requiredKeys.length !== canonicalKeys.length ||
+    new Set(requiredKeys).size !== canonicalKeys.length ||
+    canonicalKeys.some((key) => !requiredKeys.includes(key))
+  ) {
+    issues.push({
+      path: 'claims.coverage_policy.required_checks',
+      message: `required_checks 必须恰好 5 对（不设 synthetic 例外；实际 ${requiredKeys.join(' / ') || '空'}）`,
+    })
+  }
+  const requiredPairs = new Set(
+    claims.claims.filter((claim) => claim.required).map((claim) => `${claim.verb}/${claim.check}`),
+  )
+  for (const key of canonicalKeys) {
+    if (!requiredPairs.has(key)) {
+      issues.push({ path: 'claims.claims', message: `${key} 没有 required=true 的主张` })
+    }
+  }
+  return issues
+}
+
+/** 组装 evidence-bundle；不写盘。claims 必须 5/5（denominator invariant）。 */
 export function buildBundle(prove: ProveResult, claims: ClaimsObject): Bundle {
+  const denominator = claimsDenominatorIssues(claims)
+  if (denominator.length > 0) {
+    throw new R2ContractError(denominator[0].message)
+  }
   const report = prove.report
   const manifest = prove.manifest
   const ingest = prove.ingest
@@ -157,8 +184,7 @@ export function buildBundle(prove: ProveResult, claims: ClaimsObject): Bundle {
   const rows = plain([...report.claims_matrix]) as BundleRow[]
   const domains = plain([...manifest.coverage.domains]) as BundleDomain[]
   const gaps = manifest.gaps.map((gap) => ({ code: gap.code, count: gap.count }))
-  const partial = claims.coverage_policy.required_checks.length < 5
-  const limits = partial ? [...LIMITS_BASE, PARTIAL_LIMIT] : [...LIMITS_BASE]
+  const limits = [...LIMITS_BASE]
   const withoutDigest = {
     schema: 'traceproof.r2.bundle/1' as const,
     case_id: claims.case_id,
@@ -293,6 +319,7 @@ export function validateBundleSemantics(
 
   const claimById = new Map<string, ClaimsObject['claims'][number]>()
   if (context.claims !== undefined) {
+    issues.push(...claimsDenominatorIssues(context.claims))
     if (context.claims.case_id !== bundle.case_id) {
       issues.push({ path: 'case_id', message: 'bundle.case_id 与 claims.case_id 不一致' })
     }

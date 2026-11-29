@@ -26,8 +26,9 @@ traceproof 的产品主体是**把 Agent「做了什么、改了几轮、哪些�
 
 R2.1a 已实现 `case ingest` / `case prove`（**合成日志**打通契约）；R2.1b 补齐
 `case bundle build` / `case bundle verify`——bundle 的 blocked/candidate、integrity 与
-semantics 分开、无原始日志只能 `bundle_integrity_only`。真实 Claude/Codex 导出的工具路径
-与真实日志第三方复核仍留 R2.2 验收。
+semantics 分开、无原始日志只能 `bundle_integrity_only`。当前仅接三个 verb，
+5/5 claims 的产物如实 `blocked`；candidate 正例留 R2.3 接齐五 verb 后再测。
+真实 Claude/Codex 导出的工具路径与真实日志第三方复核仍留 R2.2 验收。
 
 ```console
 $ traceproof case ingest --input samples/r2-contract/session.synthetic.jsonl \
@@ -44,8 +45,9 @@ $ traceproof case bundle verify --bundle <dir>/tp-r2-synthetic-0001.bundle.json 
 
 - `claims.example.json` 是 **5 对必需检查**的合成样本：两对未接 verb → `not_checked`，
   bundle `status=blocked` / `exit_code=1`，如实阻断。
-- `claims.connected.json` 是 **3/5 合成自检**样本（仅用于打通 candidate 路径）；它只在
-  `--synthetic` 下被接受，bundle 的 `limits` 明示「不是交付用 claims，不得据此缩小交付分母」。
+- **denominator invariant**：任何 bundle object 都基于 **5/5** claims；
+  `required_checks` 少一条即契约违约（3），**不设 synthetic 例外**。candidate 正例
+  留 R2.3 把 `agent-conflict` / `pipeline-run` 接齐后再测。
 - 无原始日志（或没有 claims）时 verify 只能 `bundle_integrity_only`、`full_recompute=false`，
   `rebuilt` 只含 `index` / `claim-matrix`；同时提供原始日志 + claims 才允许
   `full_recompute=true`（仅合成自检；真实日志 R2.2），且必须写明 `organs`。

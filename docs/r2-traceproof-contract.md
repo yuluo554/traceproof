@@ -22,10 +22,9 @@ R2.1a 的输入是合成日志 `samples/r2-contract/session.synthetic.jsonl`
 `agent-conflict` / `pipeline-run` 不在 prove/bundle 的三个 verb 内，对应主张必须是
 `not_checked` 并写明 `missing[]`，不得用「本会话 0 写入」改写成长缺结论。
 
-R2.1b 另加 `samples/r2-contract/claims.connected.json`：**3/5 合成自检**样本，
-只在 `--synthetic` 下被 bundle build 接受，用于打通 candidate/exit0 路径；
-其 bundle `limits` 明示「不是交付用 claims，不得据此缩小交付分母」。交付 claims
-（`synthetic=false`）仍必须恰好覆盖 5 对。
+**denominator invariant**：任何 bundle object 都基于 **5/5** claims
+（`required_checks` 恰好 5 对、每对至少一条 `required=true`）；3/5 → 契约违约 3，
+**不设 synthetic 例外**。candidate 正例留 R2.3 五 verb 接齐后再测。
 
 ## 1. 一句话与边界
 
@@ -259,7 +258,6 @@ R2 聚合层**调用**器官，不复制规则：
 - schema：`docs/schemas/trace-manifest.schema.json`、`claims.schema.json`、
   `evidence-bundle.schema.json`、`bundle-verify.schema.json`
 - 合成 claims 样例：`samples/r2-contract/claims.example.json`（`synthetic=true`，5 对，blocked 样本）
-- 合成自检 claims：`samples/r2-contract/claims.connected.json`（`synthetic=true`，3/5，仅 candidate 自检）
 - 合成会话样例：`samples/r2-contract/session.synthetic.jsonl`（`synthetic=true`）
 
 ## 12. R2.1a 实现边界与已知缺口
@@ -313,13 +311,12 @@ $ traceproof case bundle verify --bundle <bundle.json> --out <dir> \
    `.staging/<case_id>.bundle.json`，重新解析并复核后原样改名；失败只删暂存件。
    out 目录只允许四类后缀与 `.staging/`。
 4. **blocked 如实**：refuted 或必需主张 `inconclusive`/`not_checked` → `status=blocked`、
-   `exit_code=1`；不得写成 candidate/accepted。**candidate 的真实入口**要等
-   `agent-conflict`/`pipeline-run` 接入（R2.3）；本批用 `claims.connected.json` 的
-   3/5 合成自检样本打通 candidate 路径。
-5. **合成自检 claims 例外**：`--synthetic` 时 bundle build 接受 `required_checks`
-   的**子集**（每个声明对仍必须有 `required=true` 主张、claims 不得含未声明的对），
-   用于 candidate 自检；`synthetic=false` 或 `case prove` 仍严格要求恰好 5 对。
-   自检包的 `limits` 明示「3/5、不是交付 claims、不得缩小交付分母」。
+   `exit_code=1`；不得写成 candidate/accepted。当前仅接三个 verb，valid 5/5 claims
+   必然含 2 条 required `not_checked`，因此本批产物如实 blocked；
+   **candidate 正例留 R2.3** `agent-conflict`/`pipeline-run` 接齐后再测。
+5. **denominator invariant**：bundle build/verify 对**任何** claims（含 `synthetic=true`）
+   都强制 `required_checks` 恰好 5 对、每对至少一条 `required=true`；
+   3/5 → 契约违约 3，不设 synthetic 例外，不通过少登记缩小分母。
 
 ### 13.3 verify
 
@@ -352,5 +349,6 @@ R2.0 的 14 条负例中 manifest/claims 六条已在 R2.1a 迁入，bundle/veri
 （03 duplicate event_id、04 event 缺 turn、07 refuted 无 ref、08 digest 不符、
 09 raw_included=true、10 status final、11 verify trusted=true、14 agent-conflict
 claim 缺 multi-agent 覆盖）已在 R2.1b 迁入；另加 status=accepted、matrix 与 claims
-不等、evidence_ref 悬空、blocked 包 candidate、无 raw 却 full_recompute、
-raw_trace_present/sha 不一致、exit/result 矛盾、scope/rebuilt 组合矛盾等语义负例。
+不等、evidence_ref 悬空、blocked 包 candidate、**3/5 claims（含 synthetic）→ 3**、
+无 raw 却 full_recompute、raw_trace_present/sha 不一致、exit/result 矛盾、
+scope/rebuilt 组合矛盾等语义负例。

@@ -16,7 +16,6 @@ import { contentDigest } from '../lib/traceproof/r2/canon.js'
 export const ROOT = fileURLToPath(new URL('..', import.meta.url))
 export const SAMPLE_JSONL = join(ROOT, 'samples', 'r2-contract', 'session.synthetic.jsonl')
 export const CLAIMS_JSON = join(ROOT, 'samples', 'r2-contract', 'claims.example.json')
-export const CONNECTED_CLAIMS_JSON = join(ROOT, 'samples', 'r2-contract', 'claims.connected.json')
 export const SAMPLE_CASE_ID = 'tp-r2-synthetic-0001'
 export const ALIAS_KEY = 'r2-test-alias-key'
 
@@ -26,10 +25,6 @@ export function sampleBytes() {
 
 export function sampleClaims() {
   return JSON.parse(readFileSync(CLAIMS_JSON, 'utf8'))
-}
-
-export function connectedClaims() {
-  return JSON.parse(readFileSync(CONNECTED_CLAIMS_JSON, 'utf8'))
 }
 
 export function readJson(path) {

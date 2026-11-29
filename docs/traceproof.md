@@ -135,14 +135,14 @@ $ traceproof case bundle verify --bundle <dir>/tp-r2-synthetic-0001.bundle.json 
 - `bundle build` 复用 prove 的同一读取与矩阵，组装 `<case_id>.bundle.json`：
   `status` 只 `blocked`/`candidate`；`raw_included=false`；时间线 ID 唯一；
   矩阵与 claims 逐条对齐；覆盖/摘要/digest 自洽；blocked 时 exit 1，不写成 candidate。
-  先写 `.staging` 后发布。
+  先写 `.staging` 后发布。当前仅接三个 verb，5/5 claims 产物如实 blocked。
 - `bundle verify` 复核 bundle：无原始日志/claims → `bundle_integrity_only`、
   `full_recompute=false`、`rebuilt` 只含 `index`/`claim-matrix`；原始日志 + claims
   才允许 `full_recompute=true`（仅合成自检；真实日志 R2.2），且 `rebuilt` 写明 organs。
   `integrity`/`semantics` 分开、第一处分歧、`trusted_bundle_results=false`；
   包本身 blocked → exit 1。
-- **合成自检 3/5**：`claims.connected.json` 只用于 candidate 路径，`--synthetic` 下
-  接受 `required_checks` 子集；交付 claims（`synthetic=false`）仍必须 5 对。
+- **denominator invariant**：任何 bundle object 都基于 5/5 claims；`required_checks`
+  少一条即契约违约 3（不设 synthetic 例外）；candidate 正例留 R2.3 五 verb 接齐后再测。
 - `full_recompute`/真实日志第三方复核、`agent-conflict`/`pipeline-run` 接入属 R2.2/R2.3，
   本页不预支。
 

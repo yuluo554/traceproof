@@ -23,15 +23,13 @@ export const REQUIRED_CHECKS = [
   { verb: 'pipeline-run', check: 'run' },
 ] as const
 
-const DOMAIN_OF_PAIR_INTERNAL: Readonly<Record<string, string>> = Object.freeze({
+export const DOMAIN_OF_PAIR: Readonly<Record<string, string>> = Object.freeze({
   'rework-evidence/rework': 'file-changes',
   'session-replay/episode': 'test-runs',
   'tool-ops-attribution/totals': 'tool-events',
   'agent-conflict/conflict': 'multi-agent',
   'pipeline-run/run': 'pipeline-runs',
 })
-
-export const DOMAIN_OF_PAIR = DOMAIN_OF_PAIR_INTERNAL
 
 const EXPECT_KEYS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   'rework-evidence/rework': ['edits', 'edits_min', 'rework'],
@@ -47,14 +45,6 @@ const EXPECT_KEYS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   'agent-conflict/conflict': ['conflict'],
   'pipeline-run/run': ['run'],
 })
-
-export interface ClaimsValidationOptions {
-  /**
-   * 合成自检样本允许只声明 5 个必需检查的子集（第二 claims 样本用于
-   * 打通 candidate 路径）；非合成交付件仍必须恰好 5 对，prove 始终从严。
-   */
-  readonly allowPartialRequiredChecks?: boolean
-}
 
 export type AssertionKind = 'presence' | 'absence' | 'state'
 
@@ -118,11 +108,7 @@ function expectValueError(key: string, value: unknown): string | null {
     : `${key} 必须是非负整数`
 }
 
-export function validateClaims(
-  value: unknown,
-  options: ClaimsValidationOptions = {},
-): ClaimsObject {
-  const allowPartial = options.allowPartialRequiredChecks === true
+export function validateClaims(value: unknown): ClaimsObject {
   const schemaIssues = validateNamed('claims', value)
   if (schemaIssues.length > 0) {
     throw new R2ContractError(
@@ -137,10 +123,6 @@ export function validateClaims(
   const caseId = String(value.case_id)
   if (!isValidCaseId(caseId)) throw new R2ContractError('case_id 非法或为 Windows 保留名')
 
-  if (allowPartial && value.synthetic !== true) {
-    throw new R2ContractError('部分 required_checks 只允许 synthetic=true 的自检样本')
-  }
-
   const policy = value.coverage_policy
   if (!isObject(policy)) throw new R2ContractError('coverage_policy 必须是对象')
   const required = policy.required_checks
@@ -150,18 +132,7 @@ export function validateClaims(
     return pairKey(String(item.verb), String(item.check))
   })
   const canonicalKeys = REQUIRED_CHECKS.map((item) => pairKey(item.verb, item.check))
-  if (allowPartial) {
-    if (requiredKeys.length === 0 || requiredKeys.length > canonicalKeys.length) {
-      throw new R2ContractError('required_checks 至少 1 对且不超过 5 对')
-    }
-    if (new Set(requiredKeys).size !== requiredKeys.length) {
-      throw new R2ContractError(`required_checks 存在重复对：${requiredKeys.join(' / ')}`)
-    }
-    const unknown = requiredKeys.filter((key) => !canonicalKeys.includes(key))
-    if (unknown.length > 0) {
-      throw new R2ContractError(`required_checks 含非核心检查：${unknown.join(' / ')}`)
-    }
-  } else if (
+  if (
     requiredKeys.length !== canonicalKeys.length ||
     new Set(requiredKeys).size !== canonicalKeys.length ||
     canonicalKeys.some((key) => !requiredKeys.includes(key))
@@ -183,9 +154,6 @@ export function validateClaims(
     const key = pairKey(String(raw.verb), String(raw.check))
     if (!(key in DOMAIN_OF_PAIR)) {
       throw new R2ContractError(`claims[${index}] 的 verb/check 不属于五个核心检查：${key}`)
-    }
-    if (allowPartial && !requiredKeys.includes(key)) {
-      throw new R2ContractError(`claims[${index}] 的 ${key} 未在 required_checks 中声明`)
     }
     const evidence = raw.evidence_expected
     if (!isObject(evidence)) throw new R2ContractError(`claims[${index}].evidence_expected 必须是对象`)
@@ -226,7 +194,7 @@ export function validateClaims(
     }
     if (raw.required === true) requiredPairs.add(key)
   }
-  for (const key of requiredKeys) {
+  for (const key of canonicalKeys) {
     if (!requiredPairs.has(key)) {
       throw new R2ContractError(`必需主张覆盖缺失：${key} 没有 required=true 的主张`)
     }
@@ -235,7 +203,7 @@ export function validateClaims(
   return value as unknown as ClaimsObject
 }
 
-export function readClaimsFile(path: string, options: ClaimsValidationOptions = {}): ClaimsObject {
+export function readClaimsFile(path: string): ClaimsObject {
   let text: string
   try {
     text = readFileSync(path, 'utf8')
@@ -248,5 +216,5 @@ export function readClaimsFile(path: string, options: ClaimsValidationOptions = 
   } catch {
     throw new R2InputError('claims 文件不是合法 JSON')
   }
-  return validateClaims(parsed, options)
+  return validateClaims(parsed)
 }

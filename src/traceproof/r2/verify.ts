@@ -516,7 +516,7 @@ export function verifyBundleFile(bundlePath: string, out: string, options: Verif
   const claims =
     options.claimsPath === undefined
       ? null
-      : readClaimsFile(options.claimsPath, { allowPartialRequiredChecks: bundle.synthetic })
+      : readClaimsFile(options.claimsPath)
   if (claims !== null) {
     if (claims.case_id !== bundle.case_id) throw new R2ContractError('claims.case_id 与 bundle 不一致')
     if (claims.synthetic !== bundle.synthetic) throw new R2ContractError('claims.synthetic 与 bundle 不一致')

@@ -234,9 +234,10 @@ $ traceproof case bundle verify --bundle <dir>/tp-r2-synthetic-0001.bundle.json 
   stdout/`--json`，落盘只允许 manifest。`agent-conflict` / `pipeline-run`
   本批不运行，对应主张为 `not_checked` + `missing[]`。
 - `bundle build`：复用 prove 的同一读取与矩阵；`claims.example.json`（5 对）产出
-  `status=blocked`/`exit1`；`claims.connected.json`（3/5 合成自检）产出
-  `status=candidate`/`exit0`。包字段、digest、覆盖、摘要、脱敏政策与 `.staging`
-  发布门见契约 §13。blocked 不写成 candidate。
+  `status=blocked`/`exit1`，如实阻断。**denominator invariant**：任何 bundle object
+  都基于 5/5 claims（`required_checks` 恰好 5 对、每对至少一条 required=true）；
+  3/5（含 synthetic）→ 3，不设例外。当前仅接三个 verb，candidate 正例留 R2.3
+  五 verb 接齐后再测。包字段、digest、覆盖、摘要、脱敏政策与 `.staging` 发布门见契约 §13。
 - `bundle verify`：无原始日志/claims → `bundle_integrity_only`、`full_recompute=false`、
   `rebuilt` 只含 `index`/`claim-matrix`；原始日志 + claims → `full_recompute=true`
   （仅合成自检），`rebuilt` 写明 organs。`integrity`/`semantics` 分开、第一处分歧、

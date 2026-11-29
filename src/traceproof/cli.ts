@@ -409,7 +409,7 @@ function cmdBundleBuild(args: readonly string[]): number {
     return EXIT_INPUT
   }
   try {
-    const claims = readClaimsFile(claimsPath, { allowPartialRequiredChecks: synthetic })
+    const claims = readClaimsFile(claimsPath)
     const aliaser = new Aliaser(aliasKeyOf(aliasKey))
     const result = proveCase(input, claims, out, synthetic, aliaser)
     const bundle = buildBundle(result, claims)
