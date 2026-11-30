@@ -3,6 +3,8 @@
 > 口径与总计划 §B.4 一致：**10 = 核心 5 / 可选 0 / 归档 5**。
 > R2.0 **不退场**任何器官：`traceproof list` 仍是 10 条，`check` 行为不变。
 > 退场只在 R2.3 单批审计后执行，且不改 Stage 2 台账、历史审计、已裁决行与 waiver。
+> **R2.3d 已执行归档 5 的退场**：`traceproof list` 现为 **5** 条，归档 5 的器官目录、
+> 样例、现行文档与测试同批移除；本页 §1 的名单作为历史口径保留。
 
 ## 1. 三分名单
 
@@ -10,7 +12,7 @@
 |---|---:|---|
 | 主体核心 | 5 | `agent-conflict`、`rework-evidence`、`session-replay`、`tool-ops-attribution`、`pipeline-run` |
 | 可选扩展 | 0 | —（首期不留「勉强相关」的扩展位） |
-| 归档出活跃面 | 5 | `anonymity-collapse`、`archive-extraction`、`email-evidence`、`hazard-triage`、`pattern-evidence` |
+| 归档出活跃面 | 5（R2.3d 已退场） | `anonymity-collapse`、`archive-extraction`、`email-evidence`、`hazard-triage`、`pattern-evidence` |
 
 归档理由（一句话）：它们的核心对象不是「Agent 的工作过程」——
 `anonymity-collapse` 判数据集 k-匿名，`archive-extraction` 判归档安全事实，
@@ -62,15 +64,18 @@ agent/session/workspace 且写入集合可解析；单会话只能是 `not_appli
 1. **不为保留而保留**：可选扩展为 0；新增能力必须消费同一条时间线并能验证一条过程主张。
 2. **异域账本不塞进举证包**：邮件认证、归档安全、界面模式、隐患研判即使共用
    `claim/refuted/inconclusive` 账本，也不进入过程举证包。
-3. **不退场不等于放弃**：归档 5 个仍在 `list` 中；R2.0 不改任何 verb 的实现与测试。
+3. **退场即归档**：R2.3d 起归档 5 个已不在 `list` 中（器官目录 / 样例 / 现行文档 / 测试
+   同批移除）；R2.0 阶段未改任何 verb 的实现与测试，历史记录保持原样。
 4. **waiver 不动**：traceproof 的 `agent-conflict` / `session-replay` 两条存量 waiver
    仍按字面记录，不因本阶段分类而消失或重写。
 5. **最终工件验收不进来**：文件字节级验收属于 `byteproof`；traceproof 只回答过程主张。
 
-## 5. 退场顺序（R2.3，未执行）
+## 5. 退场顺序（R2.3）
 
 1. 五个核心 verb 各自至少对应一条交付主张并跑通真实输入（R2.2 之后）；
-2. 形成 5 个非会话器官的退场批，单独提交、单独 CI、单独审计；
-3. 旧插件（host/client 半）按 D23 的 legacy 隔离方案退出活跃入口，npm 旧发行名
-   `dsh-prompt-polisher` 的 major 迁移单独立项，不静默破坏已安装用户；
+2. 形成 5 个非会话器官的退场批，单独提交、单独 CI、单独审计 —— **R2.3d 已执行**：
+   `list` 10 → 5，全量测试 3196 → 1395（减少的 1801 条全部来自退场器官的测试文件）；
+3. 旧插件（host/client 半）按 D23 的 legacy 隔离方案退出活跃入口 —— **R2.3d 只做文档
+   legacy 标注**（README 明示旧插件与提示词优化界面为 legacy，不代表 traceproof 主体），
+   npm 旧发行名 `dsh-prompt-polisher` 保留不改名，major 迁移单独立项，不静默破坏已安装用户；
 4. 历史记录（Stage 2 台账、审计、已裁决行、waiver）保持原样。

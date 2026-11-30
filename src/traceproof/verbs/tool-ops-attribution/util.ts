@@ -1,7 +1,7 @@
 /**
  * tool-ops-attribution 的输入读取小工具（只做 JSON 面校验，不读文件 / 环境 / 时钟）。
  *
- * 与 `pattern-evidence/util.ts` 同风格：坏输入直接 `ContractError`，让唯一入口映射退出码。
+ * 坏输入直接 `ContractError`，让唯一入口映射退出码。
  */
 
 import { ContractError } from '../../core/ledger.js'

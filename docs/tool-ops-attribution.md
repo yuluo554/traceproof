@@ -288,6 +288,8 @@ $ PYTHONDONTWRITEBYTECODE=1 .venv/Scripts/python.exe -m pytest \
     `test/rework-evidence.test.js` / `test/hazard-triage.test.js` 的精确 8 项器官清单断言
     改为**精确 9 项**（测试名同步）；`test/anonymity-collapse.test.js` 的
     `list --json` 计数 8→9（测试名同步），未退回 `contains`。
+    （历史记录：`pattern-evidence` / `hazard-triage` / `anonymity-collapse` 已于 R2.3d 退场，
+    其测试文件同批移除；当前 `BUILTIN_MODULES` 与 `list --json` 断言均为**精确 5 项**。）
 12. **D16 仓外编辑**：本批改动在运维计划会话（`01-运维-2611`）里 `cd` 进产品仓 / 来源仓完成
     （宿主门 `MIMOSA_GIT_GATE_MODE=warn`，graded 模式不追溯扫描）；来源仓只读、未改未删未提交；
     未跑 `security_scan`；未碰可见性 / DB / 删仓。

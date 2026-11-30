@@ -8,10 +8,13 @@ DeepSeek Harness (dsh) 桌面端插件：在聊天输入框工具行加一枚「
 
 ![优化提示词按钮与状态条](https://raw.githubusercontent.com/yuluo554/traceproof/main/docs/preview.png)
 
-> **身份（2026-11-25 起，轨AD D）**
+> **身份（2026-11-25 起，轨AD D；2026-11-30 R2.3d 补 legacy 标注）**
 > - 仓库名 / 产品名 / CLI：**`traceproof`**（`bin/traceproof`，`package.json` 的 `bin` 只有这一条）
 > - **发行包名保留旧名 `dsh-prompt-polisher`**：它**已发布 npm**（旧名 HTTP 200，`traceproof` 404），
 >   改名会让已安装用户的升级路径断掉。口径是「**发行名保留旧名，CLI / 仓库名已改**」，不是两套并行。
+> - **旧 dsh 插件（提示词优化按钮 / 状态条 / 设置面板）自 R2.3d 起标注为 legacy**：
+>   它保留在包里、不改名、不删除，已安装用户不受影响；但它**不代表 traceproof 主体**
+>   （主体是 Agent 工作过程举证包，见下一节）。
 > - 旧 dsh 插件**不是 CLI 入口**，所以没有「双入口退役」；`test/entry-surface.test.js` 是**防新增**门
 >   （再往 `bin` 加第二个命令即红）
 > - 安装与升级命令保持不变：`dsh plugin --profile web add dsh-prompt-polisher`
@@ -53,7 +56,7 @@ $ traceproof case bundle verify --bundle <dir>/tp-r2-synthetic-0001.bundle.json 
   `full_recompute=true`（仅合成自检；真实日志 R2.2），且必须写明 `organs`。
 - `trusted_bundle_results=false` 恒成立；包内自述数字不作为复核输入。
 
-单器官 `traceproof check` 的契约不受影响（十器官、0/1/2/3 语义不变）。
+单器官 `traceproof check` 的契约不受影响（0/1/2/3 语义不变；`list` 在 R2.3d 起为 5 个核心器官）。
 
 | 对象 | schema | 落盘 | 关键约束 |
 |---|---|---|---|
@@ -74,9 +77,11 @@ $ traceproof case bundle verify --bundle <dir>/tp-r2-synthetic-0001.bundle.json 
 聚合退出码 `0`（完成）/ `1`（refuted、必需 inconclusive/not_checked、verify 不一致）/
 `2`（输入不合法）/ `3`（契约违约），**不改变**单器官 `check` 的 0/1/2/3。
 
-器官边界 **10 = 核心 5 / 可选 0 / 归档 5**，本阶段不退场、不删 waiver：
+器官边界 **10 = 核心 5 / 可选 0 / 归档 5**；R2.3d 已把归档 5 个非会话器官退出活跃面
+（`list` 10 → 5），不删 waiver、不改 Stage 2 台账：
 `agent-conflict` / `rework-evidence` / `session-replay` / `tool-ops-attribution` /
-`pipeline-run` 为核心；其余 5 个归档件仍在 `list` 中。
+`pipeline-run` 为核心，其余 5 个的器官目录、样例、现行文档与测试已同批移除，
+判据见 [`docs/r2-organ-boundaries.md`](docs/r2-organ-boundaries.md)。
 
 契约与实测：
 
@@ -96,24 +101,24 @@ $ traceproof case bundle verify --bundle <dir>/tp-r2-synthetic-0001.bundle.json 
 （`session_id + turn + tool_call_id`），并且**证据在入账前就已脱敏**。
 
 内核骨架已就位（`src/traceproof/`），可执行入口只有一个 `bin/traceproof`。
-旧插件（host half + client half）在过渡期内原样保留，器官（verb）逐个迁入后再收敛。
+旧插件（host half + client half）在过渡期内原样保留；**R2.3d 起它被明确标注为 legacy**
+（见下方「旧插件 / legacy」），不代表 traceproof 主体。活跃面器官为 5 个核心 verb。
 
 ```console
 $ traceproof list
 agent-conflict               0.0.4      多 agent 并行冲突取证：文件 / 区块 / 符号三级判据，逐条核对主张
-email-evidence               1.0.0      邮件认证取证：同一份 DNS 快照上重算 SPF/DKIM/DMARC，并逐条核对主张
-pattern-evidence             0.2.0      界面可疑模式取证：按规则包逐节点核对证据门禁与归属，逐条核对主张
 pipeline-run                 0.2.2      流水线运行取证：定义校验 / 确定性编译 / 运行事件折叠，逐条核对主张
+rework-evidence              0.2.0      会话返工取证：版本链/编辑计数、Read:Edit 比与重复造轮子候选，并逐条核对主张
 session-replay               0.1.1      会话回归取证：切 bug-fix episode、还原修复 diff，并逐条核对主张
+tool-ops-attribution         0.2.0      工具调用运行取证：两级聚合失败率 / token / 耗时，规则归因失败模式并核对删换建议
 
-$ traceproof check email-evidence --input samples/email-evidence-dmarc-b41.json \
-                                  --basis samples/email-evidence-traces.json
-traceproof :: email-evidence 1.0.0 :: email-evidence-dmarc-b41.json
-[claim] dkim-pass — 主张「dkim=pass」被同一份快照上的重算支持 :: s-mail-1#2#call-dkim-2
-[claim] dmarc-pass — 主张「dmarc=pass」被同一份快照上的重算支持 :: s-mail-1#3#call-dmarc-3
-[claim] reconcile-consistent — 主张「reconcile=consistent」被同一份快照上的重算支持 :: s-mail-1#4#call-ar-4
-[claim] spf-pass — 主张「spf=pass」被同一份快照上的重算支持 :: s-mail-1#1#call-spf-1
-合计 4 条，阻断 0 条（claim=4 refuted=0 inconclusive=0）
+$ traceproof check session-replay --input samples/session-replay.json \
+                                  --basis samples/session-replay-traces.json
+traceproof :: session-replay 0.1.1 :: session-replay.json
+[claim] episode-verified — 主张「episode=present」被会话痕迹支持 :: s-s2r-1#2#call-s2r-2
+[claim] failure-signal — 主张「failure-signal=present」被会话痕迹支持 :: s-s2r-1#2#call-s2r-2
+[claim] fix-reconstructed — 主张「reconstruction=ok」被会话痕迹支持 :: s-s2r-1#2#call-s2r-2
+合计 3 条，阻断 0 条（claim=3 refuted=0 inconclusive=0）
 # 退出码 0
 ```
 
@@ -125,17 +130,23 @@ traceproof :: email-evidence 1.0.0 :: email-evidence-dmarc-b41.json
 | 器官（verb） | 溯源 | 状态 |
 |---|---|---|
 | `agent-conflict` | 迁自 target-map ④ 行 | 已迁入 `v0.0.4`；判据见 [`docs/agent-conflict.md`](docs/agent-conflict.md) |
-| `anonymity-collapse` | 迁自 target-map ④ 行 | 已迁入 `v0.1.1`；输入/规则/输出与 §7.3 四项判据见 [`docs/anonymity-collapse.md`](docs/anonymity-collapse.md) |
-| `archive-extraction` | 迁自 target-map ④ 行 | 已迁入 `v1.0.1`；输入/规则/输出与 §7.3 四项判据见 [`docs/archive-extraction.md`](docs/archive-extraction.md) |
-| `email-evidence` | 迁自 target-map ④ 行 | 已迁入 `v1.0.0`；输入/规则/输出与 §7.3 四项判据见 [`docs/email-evidence.md`](docs/email-evidence.md) |
-| `hazard-triage` | 迁自 target-map ④ 行 | 已迁入 `v0.1.1`；输入/规则/输出与 §7.3 四项判据见 [`docs/hazard-triage.md`](docs/hazard-triage.md) |
-| `pattern-evidence` | 迁自 target-map ④ 行 | 已迁入 `v0.2.0`；输入/规则/输出与 §7.3 四项判据见 [`docs/pattern-evidence.md`](docs/pattern-evidence.md) |
 | `pipeline-run` | 迁自 target-map ④ 行 | 已迁入 `v0.2.2`；输入/规则/输出与 §7.3 四项判据见 [`docs/pipeline-run.md`](docs/pipeline-run.md) |
 | `rework-evidence` | 迁自 target-map ④ 行 | 已迁入 `v0.2.0`；输入/规则/输出与 §7.3 四项判据见 [`docs/rework-evidence.md`](docs/rework-evidence.md) |
 | `session-replay` | 迁自 target-map ④ 行 | 已迁入 `v0.1.1`；判据见 [`docs/session-replay.md`](docs/session-replay.md) |
 | `tool-ops-attribution` | 迁自 target-map ④ 行 | 已迁入 `v0.2.0`；输入/规则/输出与 §7.3 四项判据见 [`docs/tool-ops-attribution.md`](docs/tool-ops-attribution.md) |
 
-## 特性
+归档退场（R2.3d，历史记录保留）：`anonymity-collapse` / `archive-extraction` /
+`email-evidence` / `hazard-triage` / `pattern-evidence` 已退出活跃面，器官目录、样例、
+现行文档与测试同批移除；判据见 [`docs/r2-organ-boundaries.md`](docs/r2-organ-boundaries.md)。
+
+## 旧插件 / legacy（提示词优化界面）
+
+> **Legacy 标注（R2.3d / D23）**：以下「提示词优化」能力是**旧 dsh 插件**，保留在包里、
+> 不改发行名 `dsh-prompt-polisher`、不删除，已安装用户继续可用；但它**不代表 traceproof 主体**。
+> traceproof 的主体是上一节的 **Agent 工作过程举证包**（`case ingest / prove / bundle`）。
+> 旧插件退出活跃入口与 npm major 迁移按 D23 单独立项，不在本批静默破坏。
+
+### 特性
 
 - **一键优化**：`conversation.input.right` 席位按钮，读取当前草稿 → 模型改写 → 回填；原文保存在插件态，状态条（`conversation.input.dock`）提供两个还原入口：**还原上一步**（这次优化前的草稿）与**还原首次**（本会话第一次优化时手打的草稿）。
 - **双模型通路**：默认走会话模型（dsh workflow 引擎 `agent()` 单代理，零配置开箱可用）；也可在设置里配置 OpenAI 兼容独立 API（base URL / 模型 / 密钥）直连，**密钥只存宿主侧，绝不下发浏览器**。
@@ -143,7 +154,10 @@ traceproof :: email-evidence 1.0.0 :: email-evidence-dmarc-b41.json
 - **竞态保护**：优化期间你继续打字 → 回填前弹出「替换 / 放弃」，绝不静默覆盖；会话切换自动取消在途请求。
 - **引用 chips 保护**：草稿含 `@` / `/` 引用时禁用优化（改写会破坏引用记号）。
 
-## 安装
+## 安装（旧插件 / legacy）
+
+> 这一节装的是**旧 dsh 插件**（提示词优化界面），发行名仍是 `dsh-prompt-polisher`。
+> 装 traceproof CLI 请用仓库根目录的 `bin/traceproof`（见上一节命令示例）。
 
 ```sh
 dsh plugin --profile web add dsh-prompt-polisher

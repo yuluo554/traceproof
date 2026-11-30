@@ -198,7 +198,8 @@ pytest tests/test_config.py tests/test_discovery.py tests/test_engine.py \
 10. **D1 机械 X ≠ 器官职责**：见 §5.2；26 条产品级用例照记 X，器官不复刻。
 11. **新增第 6 个 verb 的接线副作用**：`test/pipeline-run.test.js` 与
     `test/pattern-evidence.test.js` 的精确 5 项断言改为**精确 6 项**（测试名同步），
-    未退回 `contains`。
+    未退回 `contains`。（历史记录：`pattern-evidence` 已于 R2.3d 退场，其测试文件同批移除；
+    当前 `BUILTIN_MODULES` 断言为**精确 5 项**。）
 12. **D16 仓外编辑**：本批改动在 `01-运维-2611` 会话里 `cd` 进产品仓完成
     （宿主门 `MIMOSA_GIT_GATE_MODE=warn`，graded 模式不会追溯扫描），供审计复核。
     来源仓只读、未改未删未提交；未跑 `security_scan`；未碰可见性/DB/删仓。

@@ -76,29 +76,32 @@ docs/<slug>.md                         # 输入 / 规则 / 输出示例
 | 依据模块叫 `core/trace-index.ts`（其余三产品叫 `basis`） | 本产品的依据是**痕迹索引**而非条文库；导出符号仍是 `Basis` / `NodeMissing` / `ref()`，契约面一致 |
 | 账本类型叫 `LedgerRecord` | TypeScript 里 `Record` 是内置工具类型，直接占用会污染类型面 |
 
-## 8. 示例（已迁入 `agent-conflict` / `archive-extraction` / `email-evidence` / `pattern-evidence` / `pipeline-run` / `session-replay`）
+## 8. 示例（活跃面 5 个核心器官：`agent-conflict` / `pipeline-run` / `rework-evidence` / `session-replay` / `tool-ops-attribution`）
 
 ```console
 $ traceproof list
 agent-conflict               0.0.4      多 agent 并行冲突取证：文件 / 区块 / 符号三级判据，逐条核对主张
-email-evidence               1.0.0      邮件认证取证：同一份 DNS 快照上重算 SPF/DKIM/DMARC，并逐条核对主张
-pattern-evidence             0.2.0      界面可疑模式取证：按规则包逐节点核对证据门禁与归属，逐条核对主张
 pipeline-run                 0.2.2      流水线运行取证：定义校验 / 确定性编译 / 运行事件折叠，逐条核对主张
+rework-evidence              0.2.0      会话返工取证：版本链/编辑计数、Read:Edit 比与重复造轮子候选，并逐条核对主张
 session-replay               0.1.1      会话回归取证：切 bug-fix episode、还原修复 diff，并逐条核对主张
+tool-ops-attribution         0.2.0      工具调用运行取证：两级聚合失败率 / token / 耗时，规则归因失败模式并核对删换建议
 
-$ traceproof check email-evidence --input samples/email-evidence-dmarc-b41.json \
-                                  --basis samples/email-evidence-traces.json
-traceproof :: email-evidence 1.0.0 :: email-evidence-dmarc-b41.json
-[claim] spf-pass — 主张「spf=pass」被同一份快照上的重算支持 :: s-mail-1#1#call-spf-1
+$ traceproof check session-replay --input samples/session-replay.json \
+                                  --basis samples/session-replay-traces.json
+traceproof :: session-replay 0.1.1 :: session-replay.json
+[claim] episode-verified — 主张「episode=present」被会话痕迹支持 :: s-s2r-1#2#call-s2r-2
 …
-合计 4 条，阻断 0 条（claim=4 refuted=0 inconclusive=0）        # 退出码 0
+合计 3 条，阻断 0 条（claim=3 refuted=0 inconclusive=0）        # 退出码 0
 
-$ traceproof check no-such --input samples/email-evidence-dmarc-b41.json
+$ traceproof check no-such --input samples/session-replay.json
 VerbMissing: 未注册的器官：no-such          # 退出码 3
 ```
 
 器官逐个迁入时，本页的「器官表」按 `_workspace/target-map-20261125.tsv` 的 ④traceproof
-行补齐（每个器官一页 `docs/<slug>.md`）。
+行补齐（每个器官一页 `docs/<slug>.md`）。**R2.3d 起归档 5 个非会话器官已退场**
+（`anonymity-collapse` / `archive-extraction` / `email-evidence` / `hazard-triage` /
+`pattern-evidence`）：器官目录、样例、现行文档与测试同批移除，判据见
+[`r2-organ-boundaries.md`](r2-organ-boundaries.md)。
 
 ## 9. 防回退
 
@@ -177,4 +180,5 @@ $ traceproof case bundle verify --bundle <dir>/tp-r2-synthetic-0001.bundle.json 
 - 真实 Claude 导出的只读实测、解析缺口与敏感负控：[`r2-session-gate.md`](r2-session-gate.md)
 - 器官三分 5/0/5 与时间线适配缺口：[`r2-organ-boundaries.md`](r2-organ-boundaries.md)
 
-`bin/traceproof` 的 `list` / `check` 行为保持原样（十器官、0/1/2/3 语义不变）。
+`bin/traceproof` 的 `check` 0/1/2/3 语义不变；`list` 在 R2.3d 起为 **5** 个核心器官
+（归档 5 个非会话器官已退场，见 [`r2-organ-boundaries.md`](r2-organ-boundaries.md)）。
