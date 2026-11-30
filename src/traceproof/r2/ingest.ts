@@ -148,6 +148,10 @@ export interface IngestResult {
   readonly records: readonly Record<string, unknown>[]
   readonly timeline: readonly TimelineEvent[]
   readonly opslens: OpslensPayload
+  /** 流水线事件投影（`pipeline-runs` 域取证输入）；普通工具调用不进入。 */
+  readonly pipeline: readonly PipelineRunRecord[]
+  /** 每会话写入集合（`multi-agent` 域取证输入）；路径已别名化，区间可为 null。 */
+  readonly write_sets: readonly SessionWriteSet[]
   readonly raw_values: readonly string[]
   readonly stats: IngestStats
 }
@@ -195,11 +199,56 @@ interface SessionState {
   raw: string
   alias: string
   turn: number
+  /** 会话工作区（Claude `cwd` / Codex `payload.cwd` 的别名）；缺省 `null` = 不可区分。 */
+  workspace: string | null
+}
+
+/** 一次写入事实：路径已别名化；`ranges` 为 `null` 表示源记录没有行号（不猜）。 */
+export interface SessionWrite {
+  readonly session: string
+  readonly workspace: string | null
+  readonly file_alias: string
+  readonly kind: 'add' | 'update' | 'delete' | 'edit' | 'write'
+  readonly ranges: readonly (readonly [number, number])[] | null
+}
+
+/** `multi-agent` 域的取证输入：跨会话写入集合。 */
+export interface SessionWriteSet {
+  readonly session: string
+  readonly workspace: string | null
+  readonly writes: readonly SessionWrite[]
+}
+
+/**
+ * 流水线事件：只保留已核对字段，`data` 原样透传（器官自己校验形状）。
+ * 事件类型闭集由 `pipeline-run` 器官定义（`pipeline-run/run-start` /
+ * `agent-start` / `agent-end` / `run-end`）；其它 `pipeline-run/*` 记解析缺口。
+ */
+export interface PipelineRunRecord {
+  readonly session: string
+  readonly type: string
+  readonly data: Readonly<Record<string, unknown>>
+  readonly source_seq: number
+  /** 对应时间线事件 ID（`kind=pipeline_run`），供主张落点。 */
+  readonly event_id: string
 }
 
 const ISO_UTC = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$/
 const TOOL_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/
 const TEST_COMMAND = /(?:pytest|unittest|npm\s+test|go\s+test|cargo\s+test|make\s+test|vitest|jest|node\s+--test)/i
+
+/**
+ * 流水线事件类型闭集（由 `pipeline-run` 器官定义）。
+ *
+ * 判定只看**记录类型**，不看工具名或命令文本：普通工具调用（含名字里带
+ * `pipeline` 的）一律不算流水线事件，避免「普通工具调用冒充 pipeline 事件」。
+ */
+const PIPELINE_EVENT_TYPES = new Set([
+  'pipeline-run/run-start',
+  'pipeline-run/agent-start',
+  'pipeline-run/agent-end',
+  'pipeline-run/run-end',
+])
 
 const CLAUDE_CONTROL = new Set([
   'atis-latch',
@@ -434,6 +483,91 @@ function patchOperations(input: unknown): PatchOperation[] {
     if (path) operations.push({ kind: patchOperationKind(match[1]), path })
   }
   return operations
+}
+
+/**
+ * 从 V4A 补丁里取每个指令行在补丁正文中的 1-based 行号区间（仅行号，不含正文）。
+ * 同一指令行的区间 = 该指令行到下一指令行之前；没有 `@@` 段信息时整段算一个区间。
+ */
+function patchOperationRanges(input: unknown): Array<readonly [number, number]> | null {
+  if (typeof input !== 'string') return null
+  const lines = input.split(/\r?\n/)
+  const starts: number[] = []
+  for (const [index, line] of lines.entries()) {
+    if (PATCH_OPERATION.test(line)) starts.push(index + 1)
+  }
+  if (starts.length === 0) return null
+  return starts.map((start, index) => [start, starts[index + 1] === undefined ? lines.length : starts[index + 1] - 1] as const)
+}
+
+/** 从记录里取会话工作区原文（Claude `cwd` / Codex `payload.cwd`）；无则 `null`。 */
+function workspaceOf(record: Record<string, unknown>, harness: Harness): string | null {
+  const direct = record.cwd
+  if (typeof direct === 'string' && direct.trim()) return direct.trim()
+  if (harness === 'codex') {
+    const payload = record.payload
+    if (isObject(payload) && typeof payload.cwd === 'string' && payload.cwd.trim()) return payload.cwd.trim()
+  }
+  return null
+}
+
+/** `@@ -a,b +c,d @@` 形态的 hunk 头（只取目标侧行区间）。 */
+const HUNK_HEADER = /^@@\s+-\d+(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@/
+
+/**
+ * 从 diff 文本的 hunk 头取目标文件行区间；没有 hunk 头 → `null`（不猜）。
+ * 只读行号，不保留任何 diff 正文。
+ */
+function rangesFromDiff(text: unknown): Array<readonly [number, number]> | null {
+  if (typeof text !== 'string') return null
+  const ranges: Array<readonly [number, number]> = []
+  for (const line of text.split(/\r?\n/)) {
+    const match = line.match(HUNK_HEADER)
+    if (match === null) continue
+    const start = Number(match[2])
+    const count = match[3] === undefined ? 1 : Number(match[3])
+    const end = Math.max(start, start + Math.max(0, count) - 1)
+    ranges.push([start, end] as const)
+  }
+  return ranges.length === 0 ? null : ranges
+}
+
+/** Claude 的 `toolUseResult.structuredPatch`：`newStart`/`newLines` → 目标行区间。 */
+function rangesFromStructuredPatch(result: unknown): Array<readonly [number, number]> | null {
+  if (!isObject(result)) return null
+  const patch = result.structuredPatch
+  if (!Array.isArray(patch)) return null
+  const ranges: Array<readonly [number, number]> = []
+  for (const hunk of patch) {
+    if (!isObject(hunk)) continue
+    const start = intOrNull(hunk.newStart)
+    if (start === null || start < 1) continue
+    const lines = intOrNull(hunk.newLines) ?? 1
+    ranges.push([start, Math.max(start, start + Math.max(0, lines) - 1)] as const)
+  }
+  return ranges.length === 0 ? null : ranges
+}
+
+/** 写入内容的行数区间（新建/整体覆盖）：只数行数，不保留内容。 */
+function rangesFromContent(content: unknown): Array<readonly [number, number]> {
+  if (typeof content !== 'string') return [[1, 1]]
+  const lines = content.split('\n').length
+  return [[1, Math.max(1, lines)]]
+}
+
+/**
+ * 识别流水线事件记录：`type` 命中 `PIPELINE_EVENT_TYPES` 且 `data` 是对象。
+ * 返回 `null` = 不是流水线事件；返回 `{ rejected: true }` = 声明是流水线事件但
+ * `data` 不可核对（进解析缺口，不冒充证据）。
+ */
+function pipelineRecordOf(
+  record: Record<string, unknown>,
+): { readonly type: string; readonly data: Record<string, unknown> } | { readonly rejected: true } | null {
+  const type = typeof record.type === 'string' ? record.type.trim() : ''
+  if (!PIPELINE_EVENT_TYPES.has(type)) return null
+  const data = record.data ?? (isObject(record.payload) ? record.payload : undefined)
+  if (!isObject(data)) return { rejected: true }
+  return { type, data }
 }
 
 /** 把补丁指令行里的路径原位替换为别名；补丁正文仍走 scrubText。 */
@@ -716,6 +850,12 @@ interface BuildState {
   toolResults: ToolResultFact[]
   fileChanges: number
   testRuns: number
+  /** 流水线事件（只收 `pipeline-run/*` 记录）；其它工具调用不得冒充。 */
+  readonly pipelineRuns: PipelineRunRecord[]
+  /** `pipeline-run/*` 但形状不可核对的事件数（进 gaps，不进 pipelineRuns）。 */
+  pipelineRejected: number
+  /** 会话写入集合（路径/区间已别名化或标 null）。 */
+  readonly writes: SessionWrite[]
   readonly rawTimestamps: string[]
   missingTimestamps: number
   unknownEventTypes: number
@@ -1270,6 +1410,157 @@ function processCodexRecord(
   })
 }
 
+/**
+ * 可完整折叠的流水线运行数：按 `runId` 分组，必须有 `run-start` 与 `run-end`。
+ * 缺任一端的运行不可判定完成状态，因此不计入可判运行数（域降 `partial`）。
+ */
+function pipelineRunsFoldable(records: readonly PipelineRunRecord[]): number {
+  const started = new Set<string>()
+  const ended = new Set<string>()
+  for (const record of records) {
+    const runId = typeof record.data.runId === 'string' ? record.data.runId : ''
+    if (!runId) continue
+    if (record.type === 'pipeline-run/run-start') started.add(runId)
+    if (record.type === 'pipeline-run/run-end') ended.add(runId)
+  }
+  let count = 0
+  for (const runId of started) if (ended.has(runId)) count += 1
+  return count
+}
+
+/**
+ * 采集会话写入集合（`multi-agent` 域取证输入）。
+ *
+ * 只取**已核对**的写入事实：路径必须能解析；区间取不到就记 `null`，
+ * 不编造行号。Claude 侧：`Edit`/`MultiEdit`/`Write` 的 `tool_use` 输入 +
+ * `toolUseResult.structuredPatch`；Codex 侧：`apply_patch` 的 V4A 指令行。
+ */
+function collectWrites(
+  state: BuildState,
+  record: Record<string, unknown>,
+  harness: Harness,
+  seq: number,
+  session: SessionState,
+  turn: number,
+): void {
+  const push = (fileRaw: string, kind: SessionWrite['kind'], ranges: SessionWrite['ranges']): void => {
+    state.writes.push({
+      session: session.alias,
+      workspace: session.workspace,
+      file_alias: state.aliaser.file(fileRaw),
+      kind,
+      ranges,
+    })
+  }
+  void seq
+  void turn
+
+  if (harness === 'claude') {
+    const message = record.message
+    if (!isObject(message) || message.role !== 'assistant') return
+    const content = message.content
+    if (!Array.isArray(content)) return
+    const resultRanges = rangesFromStructuredPatch(record.toolUseResult)
+    for (const block of content) {
+      if (!isObject(block) || block.type !== 'tool_use') continue
+      const name = typeof block.name === 'string' ? block.name : ''
+      if (name !== 'Edit' && name !== 'MultiEdit' && name !== 'Write') continue
+      const input = isObject(block.input) ? block.input : {}
+      const fileRaw = filePathOf(input)
+      if (fileRaw === null) continue
+      if (name === 'Write') {
+        push(fileRaw, 'write', rangesFromContent(input.content))
+        continue
+      }
+      if (name === 'MultiEdit') {
+        const edits = Array.isArray(input.edits) ? input.edits : []
+        const ranges: Array<readonly [number, number]> = []
+        for (const edit of edits) {
+          if (isObject(edit)) ranges.push(...(rangesFromDiff(edit.old_string) ?? []))
+        }
+        push(fileRaw, 'edit', ranges.length > 0 ? ranges : resultRanges)
+        continue
+      }
+      const fromPatch = resultRanges
+      const fallback = rangesFromDiff(typeof input.new_string === 'string' ? input.new_string : null)
+      push(fileRaw, 'edit', fromPatch ?? fallback)
+    }
+    return
+  }
+
+  const payload = record.payload
+  if (!isObject(payload)) return
+  const payloadType = typeof payload.type === 'string' ? payload.type : ''
+  if (payloadType === 'function_call' || payloadType === 'custom_tool_call') {
+    const name = typeof payload.name === 'string' ? payload.name : ''
+    if (name !== 'apply_patch') return
+    const patchText =
+      typeof payload.input === 'string'
+        ? payload.input
+        : typeof payload.arguments === 'string'
+          ? payload.arguments
+          : null
+    const operations = patchOperations(patchText)
+    const ranges = patchOperationRanges(patchText)
+    operations.forEach((operation, index) => {
+      push(operation.path, operation.kind, ranges === null ? null : [ranges[index]])
+    })
+    return
+  }
+  if (payloadType === 'item_completed' && isObject(payload.item) && payload.item.type === 'FileChange') {
+    const changes = isObject(payload.item.changes) ? payload.item.changes : {}
+    for (const path of Object.keys(changes).sort()) {
+      const detail = changes[path]
+      const diff = isObject(detail)
+        ? (detail.unified_diff ?? detail.unifiedDiff ?? detail.diff)
+        : undefined
+      push(path, 'update', rangesFromDiff(diff))
+    }
+  }
+}
+
+/**
+ * 采集流水线事件。只有记录类型命中 `PIPELINE_EVENT_TYPES` 才收；
+ * 声明是流水线事件但 `data` 不可核对 → 记解析缺口，不进证据。
+ */
+function collectPipeline(
+  state: BuildState,
+  record: Record<string, unknown>,
+  session: SessionState,
+  seq: number,
+): void {
+  const found = pipelineRecordOf(record)
+  if (found === null) return
+  if ('rejected' in found) {
+    state.pipelineRejected += 1
+    bumpGap(state, 'pipeline_event_unparsed', '流水线事件缺可核对的 data 对象，未计入证据')
+    return
+  }
+  const action = found.type.slice('pipeline-run/'.length)
+  const turn = state.turnCounts.get(session.raw) ?? session.turn
+  const event = makeEvent(
+    state,
+    session.alias,
+    turn,
+    null,
+    'pipeline_run',
+    action,
+    found.type === 'pipeline-run/run-end'
+      ? found.data.stopReason === 'error'
+        ? 'error'
+        : 'ok'
+      : 'ok',
+    `${session.raw}:${seq}:-1:pipeline_run`,
+  )
+  state.pipelineRuns.push({
+    session: session.alias,
+    type: found.type,
+    data: found.data,
+    source_seq: seq,
+    event_id: event.event_id,
+  })
+}
+
 function pairTools(state: BuildState): number {
   const pending = new Map<string, ToolUseFact>()
   for (const use of state.toolUses) {
@@ -1451,6 +1742,9 @@ export function ingestInputs(
     toolResults: [],
     fileChanges: 0,
     testRuns: 0,
+    pipelineRuns: [],
+    pipelineRejected: 0,
+    writes: [],
     rawTimestamps: [],
     missingTimestamps: 0,
     unknownEventTypes: 0,
@@ -1490,9 +1784,14 @@ export function ingestInputs(
       fileSessions.add(rawSession)
       let session = sessions.get(rawSession)
       if (session === undefined) {
-        session = { raw: rawSession, alias: aliaser.session(rawSession), turn: 0 }
+        session = { raw: rawSession, alias: aliaser.session(rawSession), turn: 0, workspace: null }
         sessions.set(rawSession, session)
         state.sessionKeys.add(rawSession)
+      }
+      // 工作区取首次出现的 cwd 原文；同会话后续行不改（避免同一会话被算成多工作区）。
+      if (session.workspace === null) {
+        const rawWorkspace = workspaceOf(record, harness)
+        if (rawWorkspace !== null) session.workspace = aliaser.file(rawWorkspace)
       }
       const isPrompt = harness === 'claude' ? isClaudePrompt(record) : isCodexPrompt(record)
       if (isPrompt) {
@@ -1508,8 +1807,17 @@ export function ingestInputs(
       increment(state.byType, normalizeToken(record.type))
       records.push(transformRecord(record, aliaser, harness))
 
+      // 流水线事件走独立投影，不进工具/会话处理分支（否则会被算成未知事件，
+      // 把工具域降级，也会让普通工具路径误判为流水线）。
+      const pipelineRecord = pipelineRecordOf(record)
+      if (pipelineRecord !== null) {
+        collectPipeline(state, record, session, seq)
+        continue
+      }
+
       if (harness === 'claude') processClaudeRecord(state, record, seq, session, turn)
       else processCodexRecord(state, record, seq, session, turn)
+      collectWrites(state, record, harness, seq, session, turn)
     }
     inputsMeta.push({
       bytes: input.bytes.length,
@@ -1584,15 +1892,30 @@ export function ingestInputs(
   } else toolStatus = 'complete'
   const fileStatus: 'complete' | 'partial' | 'not_applicable' = hasTools ? toolStatus : 'not_applicable'
   const testStatus: 'complete' | 'partial' | 'not_applicable' = hasTools ? toolStatus : 'not_applicable'
-  const pipelineStatus: 'complete' | 'partial' | 'not_applicable' = 'not_applicable'
+  // pipeline-runs：无任何 pipeline 事件 → not_applicable（导出没有该事件类）；
+  // 有事件但缺 run-start/run-end 或存在不可核对事件 → partial；可完整折叠 → complete。
+  const pipelineStatus: 'complete' | 'partial' | 'not_applicable' =
+    state.pipelineRuns.length === 0 && state.pipelineRejected === 0
+      ? 'not_applicable'
+      : state.pipelineRejected > 0 || pipelineRunsFoldable(state.pipelineRuns) === 0
+        ? 'partial'
+        : 'complete'
+  // multi-agent：≥2 个可区分 agent/session、工具域 complete、且每个会话都有可解析
+  // 工作区才算 complete（R2.0 门槛口径）。注意：域 complete 不等于冲突可判——
+  // 两个会话若在同一工作区，`agent-conflict` 仍按「无跨工作区场景」判 not_checked。
+  const workspaceResolved = [...sessions.values()].every((session) => session.workspace !== null)
   const multiStatus: 'complete' | 'partial' | 'not_applicable' =
-    sessionsCount < 2 ? 'not_applicable' : !hasTools ? 'partial' : toolStatus === 'complete' ? 'complete' : 'partial'
+    sessionsCount < 2
+      ? 'not_applicable'
+      : !hasTools || toolStatus !== 'complete' || !workspaceResolved
+        ? 'partial'
+        : 'complete'
   const domains = [
     { id: 'conversation', status: conversationStatus, observed: parsedCount },
     { id: 'tool-events', status: toolStatus, observed: state.toolUses.length + state.toolResults.length },
     { id: 'file-changes', status: fileStatus, observed: state.fileChanges },
     { id: 'test-runs', status: testStatus, observed: state.testRuns },
-    { id: 'pipeline-runs', status: pipelineStatus, observed: 0 },
+    { id: 'pipeline-runs', status: pipelineStatus, observed: state.pipelineRuns.length },
     { id: 'multi-agent', status: multiStatus, observed: sessionsCount },
   ] as const
   const coverageStatus: 'complete' | 'partial' = domains.every((domain) => domain.status === 'complete') ? 'complete' : 'partial'
@@ -1683,6 +2006,14 @@ export function ingestInputs(
     records,
     timeline: state.timeline,
     opslens,
+    pipeline: state.pipelineRuns,
+    write_sets: [...sessions.values()]
+      .sort((a, b) => a.alias.localeCompare(b.alias))
+      .map((session) => ({
+        session: session.alias,
+        workspace: session.workspace,
+        writes: state.writes.filter((write) => write.session === session.alias),
+      })),
     raw_values: rawValues,
     stats: {
       sessions: sessionsCount,
@@ -1694,7 +2025,7 @@ export function ingestInputs(
       tool_unpaired: state.toolUses.length - pairs,
       file_changes: state.fileChanges,
       test_runs: state.testRuns,
-      pipeline_runs: 0,
+      pipeline_runs: state.pipelineRuns.length,
       parsed: parsedCount,
       blank: blankCount,
       bad: badCount,

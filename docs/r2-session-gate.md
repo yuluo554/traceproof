@@ -190,8 +190,12 @@ claims 对齐/四态计数/`scope` 可解析/缺席型 `claim` 必须有完整�
 > **R2.2b 更新（2026-11-30）**：本节 §1 / §4 / §5 对 **Codex 工具路径**的限制已被
 > 真实 Codex 导出实跑覆盖（§10 单会话 A；§11 的 B/C 与 A+B 多会话）；跨会话排序、
 > 真实第二份导出的第三方 `full_recompute` 重建、真实 Update 事件均已在 §11 实测。
-> 仍未覆盖：Claude 侧工具路径真实样本为 0，`agent-conflict`/`pipeline-run` 正式接入
-> 与 candidate 正例属 R2.3。单会话样本仍不外推成多 agent / pipeline 已判。
+>
+> **R2.3 更新（2026-11-30）**：`agent-conflict` / `pipeline-run` 已接入 prove/bundle
+> （五个核心 verb 全跑），candidate 正例由合成脱敏夹具给出（契约 §14）。
+> 单会话真实样本的 `agent-conflict`、无 `pipeline-run/*` 事件的 `pipeline-run`
+> 仍如实 `not_checked`，**没有**为了好看硬判 `claim`；Claude 侧工具路径真实样本
+> 仍为 0，本节实测结论不变。
 
 1. **本机真实 Claude 导出没有工具事件**：两份都是 API 失败会话，`tool_use`/`tool_result` 均为 0；
    Codex 真实导出已在 R2.2a 检出 21 次工具调用与 3 条文件变更事件（§10），
@@ -237,13 +241,15 @@ $ traceproof case bundle verify --bundle <dir>/tp-r2-synthetic-0001.bundle.json 
   schema+digest+泄漏检查通过后才发布 `<case_id>.manifest.json`。
 - `prove`：claims schema/digest/必需 5 对；从同一份读取运行
   `rework-evidence` / `session-replay` / `tool-ops-attribution`；矩阵四态只到
-  stdout/`--json`，落盘只允许 manifest。`agent-conflict` / `pipeline-run`
-  本批不运行，对应主张为 `not_checked` + `missing[]`。
+  stdout/`--json`，落盘只允许 manifest。**R2.3 起五个核心 verb 全跑**
+  （另加 `agent-conflict` / `pipeline-run`）；输入类缺失时对应主张仍如实
+  `not_checked` + `missing[]`，不写成 `claim`。
 - `bundle build`：复用 prove 的同一读取与矩阵；`claims.example.json`（5 对）产出
   `status=blocked`/`exit1`，如实阻断。**denominator invariant**：任何 bundle object
   都基于 5/5 claims（`required_checks` 恰好 5 对、每对至少一条 required=true）；
-  3/5（含 synthetic）→ 3，不设例外。当前仅接三个 verb，candidate 正例留 R2.3
-  五 verb 接齐后再测。包字段、digest、覆盖、摘要、脱敏政策与 `.staging` 发布门见契约 §13。
+  3/5（含 synthetic）→ 3，不设例外。candidate 正例见契约 §14（合成脱敏夹具，
+  5/5 全 `claim`、六域 `complete`、exit 0）；缺证据/单会话/无 pipeline 均不得 candidate。
+  包字段、digest、覆盖、摘要、脱敏政策与 `.staging` 发布门见契约 §13。
 - `bundle verify`：无原始日志/claims → `bundle_integrity_only`、`full_recompute=false`、
   `rebuilt` 只含 `index`/`claim-matrix`；原始日志 + claims → `full_recompute=true`
   （仅合成自检），`rebuilt` 写明 organs。`integrity`/`semantics` 分开、第一处分歧、
@@ -342,8 +348,8 @@ claims 文件：
 - 第二份真实 Codex 导出（`101395` B，
   sha256 `ee52a68d0efa66f53c38020f99575d4746a7e5961b5f87099b42608faa765d80`）
   已确认存在，但本批**不做跨会话排序/多 agent 判定**；单会话仍不得判无冲突。
-- 第三方独立重建、跨会话时间线与真实 Update 事件样本留 R2.2b；
-  candidate 正例仍留 R2.3（五 verb 接齐后）。
+- 第三方独立重建、跨会话时间线与真实 Update 事件样本已在 R2.2b 补齐（§11）；
+  candidate 正例由 R2.3 的合成脱敏夹具给出（契约 §14）。
 
 ## 11. R2.2b · 第二真实样本、跨会话排序与第三方独立重建（2026-11-30）
 
@@ -483,8 +489,12 @@ C 的 `web_search_call`（源行 202）没有 `call_id` 与工具结果，读取
    Claude 的 `tool_use`/`tool_result` 仍只被合成样例覆盖。
 2. **C 的 `web_search_call` 不映射**：没有 `call_id`/结果，按未知事件计；
    对应域如实 `partial`。不把它包装成工具调用或静默丢弃。
-3. **多会话缺席主张**：当前只给单会话 `scope`，多会话缺席降级 `inconclusive`；
-   逐会话窗口与 `agent-conflict` 正式接入属 R2.3。
-4. **candidate 正例**仍留 R2.3（`agent-conflict` / `pipeline-run` 接齐后再测）；
-   本批真实产物一律 `blocked`。
+3. **多会话缺席主张**：`rework` / `episode` / `totals` 的缺席型主张在多会话下仍降级
+   `inconclusive(multi-session-scope)`，只给单会话 `scope`。`agent-conflict` 的缺席
+   门不同：它要求 `multi-agent=complete`（≥2 个可区分工作区 + 写入集合可解析），
+   自 R2.3 起按该门判定，**不是**放宽成「单会话内无冲突」。
+4. **candidate 正例**自 R2.3 起由合成脱敏夹具提供（`samples/r2-contract/`
+   `session.candidate-a.jsonl` + `session.candidate-b.jsonl` + `claims.candidate.json`，
+   契约 §14）；真实 A/B/C 产物仍一律 `blocked`，单会话/无 pipeline 两态如实
+   `not_checked`。
 5. 仓库只新增脱敏 claims；manifest/bundle/verify 只存在于 `%TEMP%`。

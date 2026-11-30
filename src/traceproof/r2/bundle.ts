@@ -113,7 +113,9 @@ const DOMAIN_OF_VERB: Readonly<Record<string, string>> = Object.freeze({
 const LIMITS_BASE = [
   '过程证据只回答会话内过程主张，不等于最终工件质量或字节级验收结论。',
   'bundle 不含原始日志；时间线节点为 HMAC 别名，跨包不可关联，key 不入包。',
-  'R2.2a 仅连接 rework-evidence / session-replay / tool-ops-attribution；agent-conflict / pipeline-run 未接入。',
+  'R2.3 已连接五个核心 verb（rework-evidence / session-replay / tool-ops-attribution / agent-conflict / pipeline-run）；单会话导出或缺少 pipeline 事件时对应主张如实 not_checked。',
+  'agent-conflict 只判跨工作区同文件改动（多会话导出）；traceproof 不跑 git，区块级不做试合并，故不声称 block 级无冲突。',
+  'pipeline-run 只消费 pipeline-run/* 记录；普通工具调用（含名字含 pipeline 的）不计入流水线事件。',
   'bundle_integrity_only 只核对包内一致性；full_recompute 需提供原始日志 + claims（R2.2b 已在仓外独立进程完成一次真实日志重建）。',
   '不采信包内自述数字作为复核输入；缺席型 claim 仅在对应证据域 complete 时成立。',
   '多会话输入按 canonical 顺序（会话起始时间、源 sha256）合并；source_seq 是合并后的全局源行号，不含原文。',
@@ -200,7 +202,7 @@ export function buildBundle(prove: ProveResult, claims: ClaimsObject): Bundle {
     synthetic: claims.synthetic,
     status,
     raw_included: false as const,
-    producer: { tool: 'traceproof', version: 'r2.2' },
+    producer: { tool: 'traceproof', version: 'r2.3' },
     redaction: {
       policy_id: 'traceproof.redact/1',
       applied_before_ledger: true as const,

@@ -46,7 +46,7 @@ function parseReport(stdout) {
   return JSON.parse(stdout)
 }
 
-test('prove: 合成样本三 verb 运行，四态计数与退出码闭合', async () => {
+test('prove: 合成样本五 verb 运行，四态计数与退出码闭合', async () => {
   const dir = tempDir('r2-prove-')
   const out = join(dir, 'out')
   const { code, stdout, stderr } = await prove(SAMPLE_JSONL, CLAIMS_JSON, out)
@@ -54,7 +54,13 @@ test('prove: 合成样本三 verb 运行，四态计数与退出码闭合', asyn
   const report = parseReport(stdout)
   assert.equal(report.case_id, SAMPLE_CASE_ID)
   assert.equal(report.synthetic, true)
-  assert.deepEqual(report.verbs_run, ['rework-evidence', 'session-replay', 'tool-ops-attribution'])
+  assert.deepEqual(report.verbs_run, [
+    'rework-evidence',
+    'session-replay',
+    'tool-ops-attribution',
+    'agent-conflict',
+    'pipeline-run',
+  ])
   assert.deepEqual(
     report.claims_matrix.map((row) => row.claim_id),
     sampleClaims().claims.map((claim) => claim.claim_id),

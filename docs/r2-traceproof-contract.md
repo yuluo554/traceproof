@@ -1,4 +1,4 @@
-# traceproof R2 · 过程举证包契约（R2.0，R2.1a 实现 ingest/prove，R2.1b 实现 bundle，R2.2a 真实 Codex 实测，R2.2b 多会话与第三方重建）
+# traceproof R2 · 过程举证包契约（R2.0，R2.1a 实现 ingest/prove，R2.1b 实现 bundle，R2.2a 真实 Codex 实测，R2.2b 多会话与第三方重建，R2.3 五 verb 接齐与 candidate 正例）
 
 > 本页是 R2 过程举证包的契约。R2.0 定义四对象、脱敏前置、四态判定、聚合退出码
 > 与文件名规则，并用一份真实会话导出证明格式适配可行。**R2.1a 已实现
@@ -6,7 +6,9 @@
 > `bundle build` 与 `bundle verify`**（合成自检）；**R2.2a 已用真实 Codex 导出
 > 跑通 ingest/prove/bundle/verify，并检出 apply_patch 的 Add/Update/Delete 文件变更**；
 > **R2.2b 补齐多输入跨会话合并、真实 Update 事件检出与仓外独立进程
-> `full_recompute` 重建**。
+> `full_recompute` 重建**；**R2.3 把 `agent-conflict` / `pipeline-run` 接入
+> prove/bundle（五个核心 verb 全跑），并用合成脱敏夹具给出 `status=candidate`
+> 正例与单会话 / 无 pipeline / 缺证据三类负控**。
 > 单器官 `traceproof check <slug>` 的契约（账本三态、痕迹节点、退出码 0/1/2/3）
 > 不受本页影响，仍以 [`traceproof.md`](traceproof.md) 为准。
 
@@ -15,8 +17,8 @@
 | 命令 | 状态 | 说明 |
 |---|---|---|
 | `case ingest` | **已实现**（R2.1a；R2.2a 真实 Codex 实测；R2.2b 多输入） | 只读 JSONL；harness `claude`/`codex`；重复 `--input` 按 canonical 顺序合并，`source.inputs` 如实登记每份 sessions/turns；三投影同源；别名前置于入账；`.staging` 校验后发布 `<case_id>.manifest.json`；Codex `apply_patch` 的 Add/Update/Delete 逐指令行进入 `file_change` 事件 |
-| `case prove` | **已实现**（R2.1a；R2.2a 真实 Codex 实测；R2.2b 多输入） | claims schema/digest/必需 5 对；运行 `rework-evidence` / `session-replay` / `tool-ops-attribution`；矩阵只到 stdout/`--json`；落盘只允许 manifest |
-| `bundle build` | **已实现**（R2.1b；R2.2a 真实 Codex 实测；R2.2b 多输入） | 复用 ingest/prove 的同一读取与器官执行；组装 evidence-bundle；时间线事件带 `source_seq`；先 `.staging` 后发布；blocked 不写成 candidate |
+| `case prove` | **已实现**（R2.1a；R2.2a 真实 Codex 实测；R2.2b 多输入；R2.3 五 verb） | claims schema/digest/必需 5 对；运行 `rework-evidence` / `session-replay` / `tool-ops-attribution` / `agent-conflict` / `pipeline-run`；矩阵只到 stdout/`--json`；落盘只允许 manifest |
+| `bundle build` | **已实现**（R2.1b；R2.2a 真实 Codex 实测；R2.2b 多输入；R2.3 candidate 正例） | 复用 ingest/prove 的同一读取与器官执行；组装 evidence-bundle；时间线事件带 `source_seq`；先 `.staging` 后发布；blocked 不写成 candidate |
 | `bundle verify` | **已实现**（R2.1b；R2.2a 真实 Codex 实测；R2.2b 多输入与真实第三方重建） | integrity 与 semantics 分开；无 raw/claims 只能 `bundle_integrity_only`；提供 raw（可多份）+claims 才走 `full_recompute`（真实 Codex 副本已在仓外独立进程实测 match） |
 
 R2.1a 的输入是合成日志 `samples/r2-contract/session.synthetic.jsonl`
@@ -24,12 +26,13 @@ R2.1a 的输入是合成日志 `samples/r2-contract/session.synthetic.jsonl`
 负控值由测试运行时拼出）；**真实日志不入仓**。R2.2a 的真实 Codex 复核用
 `%TEMP%`/仓外只读副本，仓库只提交脱敏 claims 样例
 `samples/r2-real/claims.codex-real.json`（`synthetic=false`，无原始日志）。
-`agent-conflict` / `pipeline-run` 不在 prove/bundle 的三个 verb 内，对应主张必须是
-`not_checked` 并写明 `missing[]`，不得用「本会话 0 写入」改写成长缺结论。
+`agent-conflict` / `pipeline-run` 自 R2.3 起在 prove/bundle 内运行；输入类缺失
+（单会话导出、导出无 `pipeline-run/*` 事件）时对应主张仍必须是 `not_checked`
+并写明 `missing[]`，不得用「本会话 0 写入」改写成长缺结论。
 
 **denominator invariant**：任何 bundle object 都基于 **5/5** claims
 （`required_checks` 恰好 5 对、每对至少一条 `required=true`）；3/5 → 契约违约 3，
-**不设 synthetic 例外**。candidate 正例留 R2.3 五 verb 接齐后再测。
+**不设 synthetic 例外**。candidate 正例见 §14（合成脱敏夹具，5/5 全 `claim`）。
 
 ## 1. 一句话与边界
 
@@ -197,7 +200,8 @@ R2.2a 起，读取器**只解析指令行类型与路径**，为每条 `*** Add 
 | `session-replay/episode` | `episodes` / `episodes_min` / `status` | 原有 episode 判定 |
 | `session-replay/episode` | `test_runs_min` | 导出实际测试运行数不足时，主张 `inconclusive`（`missing:["test-runs"]`），不得把「没有测试运行」判成修复已证明 |
 | `tool-ops-attribution/totals` | `tool_calls` / `tool_calls_min` / `calls_error` / `failures_min` / `failure_rate` / `recovered` | 原有工具总量判定 |
-| `agent-conflict/conflict` / `pipeline-run/run` | `conflict` / `run` | 本阶段不运行对应 verb，结果固定 `not_checked` + `missing[]` |
+| `agent-conflict/conflict` | `conflict`（`none` / `conflict`） | R2.3 起运行：`multi-agent=complete` 且无跨工作区同文件冲突 → `claim`；有冲突 → `refuted`；单会话/工作区不可解析 → `not_checked`（`missing[]`）；域不完整 → `inconclusive` |
+| `pipeline-run/run` | `run`（`completed` / `failed` / `cancelled` / `interrupted` / `running`） | R2.3 起运行：可完整折叠的运行按状态比对（`completed`→`claim`，`failed`→`refuted`）；无 `pipeline-run/*` 事件 → `not_checked`（`pipeline-events`）；运行不完整/解析缺口 → `inconclusive` |
 
 `file_deletes` 等删除/修改主张的证据优先指向对应的 `file_change` 节点；节点不存在但
 `file-changes` 域 `complete` 时，才用完整覆盖窗口（`scope`）承载 `refuted`。
@@ -345,7 +349,8 @@ R2 聚合层**调用**器官，不复制规则：
    - `rework-evidence`：`edits`（上限/下限随 `assertion_kind`）、`edits_min`、`rework`（`present` / `none`）；
    - `session-replay`：`episodes`、`episodes_min`、`status`（`verified_by_run` / `ended_without_pass`）；
    - `tool-ops-attribution`：`tool_calls`、`tool_calls_min`、`calls_error`、`failures_min`、`failure_rate`、`recovered`；
-   - `agent-conflict` / `pipeline-run`：`conflict` / `run` 仅作占位；本批不运行，结论固定 `not_checked`。
+   - `agent-conflict`：`conflict`（`none` / `conflict`）；
+   - `pipeline-run`：`run`（`completed` / `failed` / `cancelled` / `interrupted` / `running`）。
 
 ## 13. R2.1b 实现口径（bundle build / verify，2026-11-29）
 
@@ -416,3 +421,105 @@ claim 缺 multi-agent 覆盖）已在 R2.1b 迁入；另加 status=accepted、ma
 不等、evidence_ref 悬空、blocked 包 candidate、**3/5 claims（含 synthetic）→ 3**、
 无 raw 却 full_recompute、raw_trace_present/sha 不一致、exit/result 矛盾、
 scope/rebuilt 组合矛盾等语义负例。
+## 14. R2.3 实现口径（五 verb 接齐 + candidate 正例，2026-11-30）
+
+### 14.1 prove 运行的 verb 与顺序
+
+`case prove` / `bundle build` / `bundle verify`（`full_recompute`）运行**五个核心 verb**，
+`verbs_run` 固定为：
+
+```text
+rework-evidence, session-replay, tool-ops-attribution, agent-conflict, pipeline-run
+```
+
+`required_checks` 仍是恰好 5 对、每对至少一条 `required=true`；3/5 → 契约违约 3。
+`not_checked` 不得写成 `claim`：单会话导出下的 `agent-conflict`、无流水线事件时的
+`pipeline-run` 必须 `not_checked` 并写明 `missing[]`。
+
+### 14.2 agent-conflict（`multi-agent` 域）
+
+判定输入是**同一份读取**得到的跨会话写入集合（`write_sets`），每项含会话别名、
+工作区别名与已别名化路径/行区间；不读文件、不跑 git。
+
+| 条件 | 结论 | `missing[]` |
+|---|---|---|
+| 会话数 < 2 | `not_checked` | `multi-agent-export` |
+| ≥2 会话但可区分工作区 < 2 | `not_checked` | `multi-agent-workspace` |
+| 有会话工作区不可解析（无 `cwd`） | `not_checked` | `multi-agent-workspace-unresolved` |
+| 多会话但 `multi-agent` 域 `partial` | `inconclusive` | `multi-agent-coverage` |
+| 域 `complete`、无跨工作区同文件冲突 | `claim`（缺席型） | — |
+| 域 `complete`、有冲突 | `refuted`（证据回冲突节点或覆盖窗口） | — |
+
+- 写入区间取不到（例如无 hunk 头的补丁）记 `null`，不编造行号；因此文件级仍可判，
+  符号级不升格。
+- `multi-agent=complete` 的门（R2.0 口径不变）：≥2 个可区分 agent/session、工具域
+  `complete`、且**每个会话都能解析出工作区**；`observed` 仍等于会话数。
+  **域 `complete` 不等于冲突可判**：两个会话若落在同一工作区，`agent-conflict` 仍按
+  「没有跨工作区场景」判 `not_checked(multi-agent-workspace)`。
+- traceproof 不提供 `merge_trees`，区块级一律 `degraded`；文档不声称「block 级无冲突」。
+
+### 14.3 pipeline-run（`pipeline-runs` 域）
+
+事件类型闭集（由 `pipeline-run` 器官定义）：
+
+```text
+pipeline-run/run-start, pipeline-run/agent-start, pipeline-run/agent-end, pipeline-run/run-end
+```
+
+- **只认记录类型**：`type` 命中上表且 `data` 是对象才收；普通工具调用（含名字里带
+  `pipeline` 的）一律不算流水线事件，也不进 `stats.pipeline_runs`。
+- `data` 不是对象 → 记 `gaps.pipeline_event_unparsed`，不进证据。
+- 流水线事件在时间线上投影为 `kind=pipeline_run`（`action` = `run-start` /
+  `agent-start` / `agent-end` / `run-end`），主张落点用该事件 ID。
+- 域覆盖：无事件 → `not_applicable`；有事件但存在不可核对事件、或缺 `run-start`/
+  `run-end` 的运行 → `partial`；全部运行可完整折叠 → `complete`。
+
+| 条件 | 结论 | `missing[]` |
+|---|---|---|
+| 无 `pipeline-run/*` 事件 | `not_checked` | `pipeline-events` |
+| 有事件但无可完整折叠的运行 | `inconclusive` | `pipeline-run-start` |
+| 运行状态 == 主张 | `claim`（证据=首个 `run-start` 事件） | — |
+| 运行状态 ≠ 主张（`completed`/`failed`/`cancelled`/`interrupted`） | `refuted` | — |
+| 另有运行不完整 | `inconclusive` | `pipeline-run-end` |
+
+### 14.4 candidate 正例（D30）
+
+入仓夹具（全部 `synthetic=true`，不含任何真实日志/路径/会话 ID）：
+
+| 文件 | 内容 |
+|---|---|
+| `samples/r2-contract/session.candidate-a.jsonl` | 会话 A（工作区 alpha）：1 次测试失败→修复→1 次转绿；1 条 `Update` 补丁；一条完整 `pipeline-run` 运行（`completed`） |
+| `samples/r2-contract/session.candidate-b.jsonl` | 会话 B（工作区 beta）：仅文档 `Update`，与 A 无同文件改动 |
+| `samples/r2-contract/claims.candidate.json` | 5 对必需主张，每条 `required=true`，5 个证据域各至少一条 |
+
+实跑（`--input A --input B --synthetic`）：
+
+```console
+$ traceproof case prove --input session.candidate-a.jsonl --input session.candidate-b.jsonl \
+    --claims claims.candidate.json --out <dir> --synthetic --alias-key <text>
+verbs rework-evidence, session-replay, tool-ops-attribution, agent-conflict, pipeline-run
+合计 5 条（claim=5 refuted=0 inconclusive=0 not_checked=0）
+# 退出码 0
+
+$ traceproof case bundle build ... (同上输入)
+status  candidate / exit 0
+coverage complete (conversation=complete tool-events=complete file-changes=complete
+                   test-runs=complete pipeline-runs=complete multi-agent=complete)
+```
+
+六域全 `complete` 是 candidate 的必要条件之一：`coverage.status=complete` 且
+`claims_matrix` 5/5 全 `claim` 才 exit 0。
+
+### 14.5 负控（不得 candidate）
+
+| 负控 | 构造 | 期望 |
+|---|---|---|
+| 单会话 | 只给会话 A | `agent-conflict` `not_checked(multi-agent-export)`；bundle `blocked`/exit 1 |
+| 无 pipeline | 两会话但无 `pipeline-run/*`；工具名故意叫 `pipeline` | `stats.pipeline_runs=0`、域 `not_applicable`、`pipeline-run` `not_checked(pipeline-events)` |
+| 缺证据 | 两会话但无写入、无测试运行 | `rework`/`episode` `inconclusive`、`pipeline-run` `not_checked`；bundle `blocked` |
+| 分母 | candidate claims 删掉一对必需检查 | 契约违约 3（不设例外） |
+| 真实样本 | A/B/C（单会话、无 pipeline） | 两态如实 `not_checked`，断言不改写成 `claim` |
+
+脱敏门不放宽：candidate 夹具与产物 `leak_check.findings=0`，真实原值零出现；
+`bundle.limits` 已改为 R2.3 口径（五 verb、agent-conflict 不跑 git、pipeline 只认
+事件类型）。

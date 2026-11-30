@@ -1,11 +1,15 @@
 /**
- * R2 `case prove`：同一份读取 → 三投影 → 三个核心 verb → 主张矩阵。
+ * R2 `case prove`：同一份读取 → 三投影 → 五个核心 verb → 主张矩阵。
  *
  * 四态不混用：
  *  - `claim` / `refuted` 必须有 evidence_ref（真实节点或完整覆盖窗口）；
  *  - `inconclusive` 是「跑了，但覆盖不完整/节点不足」，必须写 missing；
- *  - `not_checked` 是「本 case 没跑这个 verb」（agent-conflict / pipeline-run
- *    在 R2.1a 不在 prove 范围内），同样必须写 missing。
+ *  - `not_checked` 是「本 case 没跑这个 verb」（输入类缺失：单会话缺多 agent
+ *    导出、导出没有 pipeline 事件），同样必须写 missing。
+ *
+ * R2.3 起五个核心 verb 全部接入：`agent-conflict` 吃跨会话写入集合（`multi-agent`
+ * 域），`pipeline-run` 吃流水线事件（`pipeline-runs` 域）。缺席型主张只在对应域
+ * `complete` 时成立；`not_checked` 绝不写成 `claim`。
  *
  * 输出只到 stdout / `--json`；落盘只允许 manifest 这一份契约件。
  */
@@ -26,6 +30,7 @@ import {
   type IngestResult,
   type Manifest,
   type OpslensEvent,
+  type PipelineRunRecord,
   type TimelineEvent,
 } from './ingest.js'
 import { requireManifest, validateManifest } from './manifest.js'
@@ -116,6 +121,45 @@ interface ProbeState {
   readonly totals: Totals
   readonly opslens: readonly OpslensEvent[]
   readonly domains: readonly CoverageDomain[]
+  /** `agent-conflict` 的冲突判定结果（按路径索引；空对象 = 无跨工作区同改）。 */
+  readonly conflicts: ConflictProbe
+  /** `pipeline-run` 的运行折叠结果；无 pipeline 事件时为 `null`。 */
+  readonly pipeline: PipelineProbe | null
+}
+
+/** 一条跨工作区同改冲突（只保留别名与行号，不含原文）。 */
+interface ConflictHit {
+  readonly level: string
+  readonly workspace_a: string
+  readonly workspace_b: string
+  readonly file_alias: string
+  readonly symbols: readonly string[]
+  readonly sessions: readonly string[]
+  readonly degraded: boolean
+}
+
+interface ConflictProbe {
+  /** 是否跑了冲突判定（多会话 + 写入集合可解析）。 */
+  readonly evaluated: boolean
+  /** 判定被拒的原因（写进 missing）。 */
+  readonly blocked_by: readonly string[]
+  /** 冲突命中（按文件别名 + 工作区对排序）。 */
+  readonly hits: readonly ConflictHit[]
+  /** 参与判定的工作区数（用于覆盖窗口说明）。 */
+  readonly workspaces: number
+  /** 参与判定的会话数。 */
+  readonly sessions: number
+}
+
+interface PipelineProbe {
+  /** 折叠出的运行状态（`completed` / `failed` / `cancelled` / `interrupted` / `running`）。 */
+  readonly status: string
+  readonly stop_reason: string | null
+  readonly run_id: string
+  /** 该运行的首个 `run-start` 事件（evidence 落点）。 */
+  readonly start_event: TimelineEvent | null
+  /** 不可完整折叠的运行数（缺 run-start / run-end）。 */
+  readonly incomplete_runs: number
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -285,7 +329,174 @@ function probeAll(ingest: IngestResult): ProbeState {
     },
     opslens: ingest.opslens.events,
     domains: ingest.manifest.coverage.domains,
+    conflicts: probeConflicts(ingest),
+    pipeline: probePipeline(ingest),
   }
+}
+
+/**
+ * `agent-conflict` 判定：把跨会话写入集合交给器官（`sessions[]` + `repo`），
+ * 只取冲突命中；器官自己判三级粒度。**不给 merge_trees**（traceproof 不跑 git），
+ * 因此区块级一律 `degraded`，这与器官纪律一致（缺证据不猜）。
+ *
+ * 只有「≥2 个可区分工作区且写入集合可解析」才真正判定；否则记 `blocked_by`，
+ * 由调用方降级为 `not_checked` / `inconclusive`。
+ */
+function probeConflicts(ingest: IngestResult): ConflictProbe {
+  const sets = ingest.write_sets
+  const sessions = sets.length
+  const workspaces = new Set(
+    sets.map((set) => set.workspace).filter((workspace): workspace is string => workspace !== null),
+  )
+  const blocked: string[] = []
+  // 首因优先：单会话就只报 multi-agent-export，不叠报工作区类缺口。
+  if (sessions < 2) blocked.push('multi-agent-export')
+  else {
+    if (workspaces.size < 2) blocked.push('multi-agent-workspace')
+    if (sets.some((set) => set.workspace === null)) blocked.push('multi-agent-workspace-unresolved')
+  }
+  if (blocked.length > 0) {
+    return { evaluated: false, blocked_by: blocked, hits: [], workspaces: workspaces.size, sessions }
+  }
+
+  const subject = {
+    repo: { files: {} },
+    sessions: sets.map((set) => ({
+      id: set.session,
+      workspace: set.workspace as string,
+      derived_from: null,
+      writes: set.writes.map((write) => ({
+        path: write.file_alias,
+        kind: write.kind === 'add' ? 'edit' : write.kind === 'write' ? 'write' : write.kind,
+        ranges: write.ranges ?? [],
+      })),
+    })),
+    claims: [
+      { claim_id: 'probe-conflict', check: 'conflict', path: '', asserted: 'none' },
+    ],
+  }
+  // 器官要求 claim.path 非空；用第一处写入路径作探针，结果按 hits 汇总。
+  const firstPath = sets
+    .flatMap((set) => set.writes.map((write) => write.file_alias))
+    .sort()[0]
+  if (firstPath === undefined) {
+    return { evaluated: true, blocked_by: [], hits: [], workspaces: workspaces.size, sessions }
+  }
+  subject.claims[0].path = firstPath
+  let records: LedgerRecord[]
+  try {
+    records = runVerb('agent-conflict', subject)
+  } catch {
+    return { evaluated: false, blocked_by: ['multi-agent-writes-unparsed'], hits: [], workspaces: workspaces.size, sessions }
+  }
+  const evidence = records[0]?.evidence ?? {}
+  const raw = Array.isArray(evidence.conflicts) ? evidence.conflicts : []
+  const hits: ConflictHit[] = []
+  for (const item of raw) {
+    if (!isObject(item)) continue
+    const path = typeof item.path === 'string' ? item.path : ''
+    if (!path) continue
+    hits.push({
+      level: typeof item.level === 'string' ? item.level : 'file',
+      workspace_a: typeof item.workspace_a === 'string' ? item.workspace_a : '',
+      workspace_b: typeof item.workspace_b === 'string' ? item.workspace_b : '',
+      file_alias: path,
+      symbols: Array.isArray(item.symbols) ? item.symbols.filter((symbol): symbol is string => typeof symbol === 'string') : [],
+      sessions: Array.isArray(item.sessions) ? item.sessions.filter((session): session is string => typeof session === 'string') : [],
+      degraded: item.degraded === true,
+    })
+  }
+  // 探针只查一条路径；为覆盖全部写入路径，按路径逐一判定后合并。
+  const paths = [...new Set(sets.flatMap((set) => set.writes.map((write) => write.file_alias)))].sort()
+  for (const path of paths) {
+    if (path === firstPath) continue
+    const probe = { ...subject, claims: [{ claim_id: 'probe-conflict', check: 'conflict', path, asserted: 'none' }] }
+    let extra: LedgerRecord[]
+    try {
+      extra = runVerb('agent-conflict', probe)
+    } catch {
+      continue
+    }
+    const list = Array.isArray(extra[0]?.evidence.conflicts) ? (extra[0].evidence.conflicts as unknown[]) : []
+    for (const item of list) {
+      if (!isObject(item)) continue
+      hits.push({
+        level: typeof item.level === 'string' ? item.level : 'file',
+        workspace_a: typeof item.workspace_a === 'string' ? item.workspace_a : '',
+        workspace_b: typeof item.workspace_b === 'string' ? item.workspace_b : '',
+        file_alias: path,
+        symbols: Array.isArray(item.symbols) ? item.symbols.filter((symbol): symbol is string => typeof symbol === 'string') : [],
+        sessions: Array.isArray(item.sessions) ? item.sessions.filter((session): session is string => typeof session === 'string') : [],
+        degraded: item.degraded === true,
+      })
+    }
+  }
+  hits.sort((a, b) =>
+    a.file_alias === b.file_alias
+      ? `${a.workspace_a}|${a.workspace_b}`.localeCompare(`${b.workspace_a}|${b.workspace_b}`)
+      : a.file_alias.localeCompare(b.file_alias),
+  )
+  return { evaluated: true, blocked_by: [], hits, workspaces: workspaces.size, sessions }
+}
+
+/**
+ * `pipeline-run` 判定：把已采集的流水线事件按 `runId` 折叠成运行状态。
+ * 只消费 `pipeline-run/*` 记录；普通工具调用不进入（ingest 已隔离）。
+ */
+function probePipeline(ingest: IngestResult): PipelineProbe | null {
+  if (ingest.pipeline.length === 0) return null
+  const byRun = new Map<string, typeof ingest.pipeline>()
+  for (const record of ingest.pipeline) {
+    const runId = typeof record.data.runId === 'string' ? record.data.runId : ''
+    if (!runId) continue
+    const bucket = byRun.get(runId)
+    if (bucket === undefined) byRun.set(runId, [record])
+    else (bucket as PipelineRunRecord[]).push(record)
+  }
+  let chosen: { runId: string; records: typeof ingest.pipeline } | null = null
+  let incomplete = 0
+  for (const [runId, records] of [...byRun.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const hasStart = records.some((record) => record.type === 'pipeline-run/run-start')
+    const hasEnd = records.some((record) => record.type === 'pipeline-run/run-end')
+    if (!hasStart || !hasEnd) {
+      incomplete += 1
+      continue
+    }
+    if (chosen === null) chosen = { runId, records }
+  }
+  if (chosen === null) {
+    return {
+      status: 'running',
+      stop_reason: null,
+      run_id: '',
+      start_event: null,
+      incomplete_runs: incomplete,
+    }
+  }
+  const subject = {
+    pipeline: {
+      run: {
+        events: chosen.records
+          .slice()
+          .sort((a, b) => a.source_seq - b.source_seq)
+          .map((record) => ({ type: record.type, data: record.data })),
+      },
+    },
+    claims: [{ claim_id: 'probe-run', check: 'run', asserted: 'completed' }],
+  }
+  let records: LedgerRecord[]
+  try {
+    records = runVerb('pipeline-run', subject)
+  } catch {
+    return { status: 'running', stop_reason: null, run_id: chosen.runId, start_event: null, incomplete_runs: incomplete }
+  }
+  const evidence = records[0]?.evidence ?? {}
+  const status = typeof evidence.verdict_value === 'string' ? evidence.verdict_value : 'running'
+  const stopReason = typeof evidence.stop_reason === 'string' ? evidence.stop_reason : null
+  const startRecord = chosen.records.find((record) => record.type === 'pipeline-run/run-start') ?? null
+  const startEvent =
+    startRecord === null ? null : (ingest.timeline.find((event) => event.event_id === startRecord.event_id) ?? null)
+  return { status, stop_reason: stopReason, run_id: chosen.runId, start_event: startEvent, incomplete_runs: incomplete }
 }
 
 function nodeForSeq(index: TimelineIndex, seq: unknown, fileAlias?: string | null): TimelineEvent | null {
@@ -596,23 +807,118 @@ function evaluateTotals(claim: R2Claim, state: ProbeState, index: TimelineIndex)
   return { status: 'inconclusive', summary: detail, missing: ['evidence-node'] }
 }
 
-function evaluateNotChecked(claim: R2Claim, ingest: IngestResult): Outcome {
-  if (claim.verb === 'agent-conflict') {
-    const missing = ingest.stats.sessions < 2 ? 'multi-agent-export' : 'agent-conflict-not-run'
+/**
+ * `agent-conflict/conflict` 判定。
+ *
+ * 四态纪律：
+ *  - 单会话 / 无第二个工作区 / 工作区不可解析 → `not_checked`（`missing` 写清缺什么），
+ *    绝不把「本会话没写入」写成无冲突；
+ *  - 多会话但覆盖不完整（域 `partial`）→ `inconclusive`；
+ *  - 域 `complete` 且无跨工作区同文件冲突 → `claim`（缺席型）；
+ *  - 有冲突 → `refuted`，证据回到冲突节点/覆盖窗口，不凭空。
+ */
+function evaluateConflict(claim: R2Claim, state: ProbeState, index: TimelineIndex): Outcome {
+  const probe = state.conflicts
+  if (!probe.evaluated) {
     return {
       status: 'not_checked',
       summary:
-        ingest.stats.sessions < 2
-          ? 'R2.1a 未运行 agent-conflict；单会话导出缺少多 agent 覆盖'
-          : 'R2.1a prove 只运行三个核心 verb，agent-conflict 未运行',
-      missing: [missing],
+        probe.sessions < 2
+          ? `R2.3 已运行 agent-conflict，但导出只有 ${probe.sessions} 个会话：没有跨工作区可判`
+          : `agent-conflict 未判定：写入集合不满足多工作区条件（工作区 ${probe.workspaces} 个）`,
+      missing: [...probe.blocked_by],
     }
   }
-  return {
-    status: 'not_checked',
-    summary: 'R2.1a 未运行 pipeline-run；导出没有 pipeline-run 事件类',
-    missing: ['pipeline-events'],
+  const desired = String(claim.expect.conflict ?? 'none')
+  const conflictPresent = probe.hits.length > 0
+  const domainComplete = coverageComplete(claim, state)
+  const detail =
+    `参与判定 ${probe.sessions} 个会话 / ${probe.workspaces} 个工作区，` +
+    `跨工作区同文件冲突 ${probe.hits.length} 处`
+
+  if (conflictPresent) {
+    const first = probe.hits[0]
+    const node =
+      index.fileChangesByAction
+        .get(first.level === 'block' ? 'update' : 'update')
+        ?.find((event) => event.file_alias === first.file_alias) ?? null
+    const summary = `${detail}；首处 ${first.file_alias}（${first.workspace_a} × ${first.workspace_b}，粒度 ${first.level}）`
+    if (desired === 'conflict') {
+      if (node !== null) return { status: 'claim', summary, evidence_ref: nodeOf(node) }
+      const scope = scopeOf(index, index.primary)
+      if (domainComplete && scope !== null) return { status: 'claim', summary, evidence_ref: scope }
+      return { status: 'inconclusive', summary, missing: ['conflict-node'] }
+    }
+    if (node !== null) return { status: 'refuted', summary, evidence_ref: nodeOf(node) }
+    const scope = scopeOf(index, index.primary)
+    if (domainComplete && scope !== null) return { status: 'refuted', summary, evidence_ref: scope }
+    return { status: 'inconclusive', summary, missing: ['multi-agent-coverage'] }
   }
+
+  if (desired === 'conflict') {
+    // 主张有冲突但判据没有：缺席型反向主张，必须域完整才能下 refuted。
+    const scope = scopeOf(index, index.primary)
+    if (domainComplete && scope !== null) {
+      return { status: 'refuted', summary: `${detail}；主张冲突但判据无跨工作区同改`, evidence_ref: scope }
+    }
+    return { status: 'inconclusive', summary: detail, missing: ['multi-agent-coverage'] }
+  }
+  if (!domainComplete) {
+    return { status: 'inconclusive', summary: `${detail}；multi-agent 覆盖不完整`, missing: ['multi-agent-coverage'] }
+  }
+  // 缺席型成立的门：multi-agent=complete（≥2 个可区分工作区、写入集合可解析），
+  // 且判定确实跑过（probe.evaluated）。覆盖窗口是逐会话写入集合的并集；
+  // scope 只作为落点标出主会话，参与判定的会话数写进 summary。
+  const scope = scopeOf(index, index.primary)
+  if (scope === null) return { status: 'inconclusive', summary: detail, missing: ['coverage-window'] }
+  return { status: 'claim', summary: detail, evidence_ref: scope }
+}
+
+/**
+ * `pipeline-run/run` 判定。
+ *
+ * 无流水线事件 → `not_checked`（`pipeline-events`），不把普通工具调用当流水线；
+ * 有可折叠运行 → 状态比对（completed→claim，failed→refuted，其它如实）；
+ * 运行不完整/解析缺口 → `inconclusive`。
+ */
+function evaluatePipelineRun(claim: R2Claim, state: ProbeState, index: TimelineIndex): Outcome {
+  const probe = state.pipeline
+  if (probe === null) {
+    return {
+      status: 'not_checked',
+      summary: 'R2.3 已运行 pipeline-run，但导出没有 pipeline-run/* 事件类（普通工具调用不算）',
+      missing: ['pipeline-events'],
+    }
+  }
+  const desired = String(claim.expect.run ?? 'completed')
+  if (probe.start_event === null) {
+    return {
+      status: 'inconclusive',
+      summary: `pipeline 事件 ${probe.incomplete_runs} 个运行不可完整折叠（缺 run-start/run-end）`,
+      missing: ['pipeline-run-start'],
+    }
+  }
+  const summary = `流水线运行 ${probe.run_id || '(未命名)'} 结算为 ${probe.status}${
+    probe.stop_reason === null ? '' : `（stopReason=${probe.stop_reason}）`
+  }`
+  if (probe.status === desired) {
+    return { status: 'claim', summary, evidence_ref: nodeOf(probe.start_event) }
+  }
+  if (probe.incomplete_runs > 0) {
+    return {
+      status: 'inconclusive',
+      summary: `${summary}；另有 ${probe.incomplete_runs} 个运行不完整`,
+      missing: ['pipeline-run-end'],
+    }
+  }
+  const domainComplete = coverageComplete(claim, state)
+  if (desired === 'completed' || desired === 'failed' || desired === 'cancelled' || desired === 'interrupted') {
+    return { status: 'refuted', summary: `${summary}；主张 ${desired}`, evidence_ref: nodeOf(probe.start_event) }
+  }
+  if (!domainComplete) {
+    return { status: 'inconclusive', summary, missing: ['pipeline-runs-coverage'] }
+  }
+  return { status: 'inconclusive', summary, missing: ['pipeline-state'] }
 }
 
 export function buildReport(ingest: IngestResult, claims: ClaimsObject): ProveReport {
@@ -624,7 +930,8 @@ export function buildReport(ingest: IngestResult, claims: ClaimsObject): ProveRe
     if (claim.verb === 'rework-evidence') outcome = evaluateRework(claim, state, index)
     else if (claim.verb === 'session-replay') outcome = evaluateEpisode(claim, state, index)
     else if (claim.verb === 'tool-ops-attribution') outcome = evaluateTotals(claim, state, index)
-    else outcome = evaluateNotChecked(claim, ingest)
+    else if (claim.verb === 'agent-conflict') outcome = evaluateConflict(claim, state, index)
+    else outcome = evaluatePipelineRun(claim, state, index)
     rows.push(finalize(claim, outcome))
   }
   const verdict_counts = { claim: 0, refuted: 0, inconclusive: 0, not_checked: 0 }
@@ -637,7 +944,13 @@ export function buildReport(ingest: IngestResult, claims: ClaimsObject): ProveRe
   return {
     case_id: claims.case_id,
     synthetic: claims.synthetic,
-    verbs_run: ['rework-evidence', 'session-replay', 'tool-ops-attribution'],
+    verbs_run: [
+      'rework-evidence',
+      'session-replay',
+      'tool-ops-attribution',
+      'agent-conflict',
+      'pipeline-run',
+    ],
     claims_matrix: rows,
     verdict_counts,
     exit_code: blocking ? 1 : 0,

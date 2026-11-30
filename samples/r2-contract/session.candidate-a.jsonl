@@ -1,0 +1,12 @@
+{"type":"session_meta","timestamp":"2026-03-01T00:00:00.000Z","payload":{"id":"sess-cand-a","cli_version":"0.142.5","timestamp":"2026-03-01T00:00:00.000Z","cwd":"workspace/alpha"}}
+{"type":"response_item","timestamp":"2026-03-01T00:01:00.000Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"bug: the calc helper returns the wrong total"}]}}
+{"type":"response_item","timestamp":"2026-03-01T00:02:00.000Z","payload":{"type":"function_call","name":"exec_command","call_id":"call-cand-a-test-1","arguments":"{\"command\":\"npm test\"}"}}
+{"type":"response_item","timestamp":"2026-03-01T00:03:00.000Z","payload":{"type":"function_call_output","call_id":"call-cand-a-test-1","output":"FAIL src/calc.test.ts\nProcess exited with code 1"}}
+{"type":"response_item","timestamp":"2026-03-01T00:04:00.000Z","payload":{"type":"custom_tool_call","name":"apply_patch","call_id":"call-cand-a-patch","input":"*** Begin Patch\n*** Update File: workspace/alpha/src/calc.ts\n@@ -1,1 +1,1 @@\n-return a + b\n+return a + b\n*** End Patch"}}
+{"type":"response_item","timestamp":"2026-03-01T00:05:00.000Z","payload":{"type":"custom_tool_call_output","call_id":"call-cand-a-patch","output":"Success"}}
+{"type":"response_item","timestamp":"2026-03-01T00:06:00.000Z","payload":{"type":"function_call","name":"exec_command","call_id":"call-cand-a-test-2","arguments":"{\"command\":\"npm test\"}"}}
+{"type":"response_item","timestamp":"2026-03-01T00:07:00.000Z","payload":{"type":"function_call_output","call_id":"call-cand-a-test-2","output":"PASS src/calc.test.ts\nProcess exited with code 0"}}
+{"type":"pipeline-run/run-start","timestamp":"2026-03-01T00:08:00.000Z","data":{"runId":"run-cand-1","name":"three-node-check","nodes":[{"id":"outline","label":"Outline"},{"id":"write","label":"Write"}],"startedAt":1000}}
+{"type":"pipeline-run/agent-start","timestamp":"2026-03-01T00:09:00.000Z","data":{"runId":"run-cand-1","seq":1,"label":"Outline","childId":"child-cand-1","startedAt":1100}}
+{"type":"pipeline-run/agent-end","timestamp":"2026-03-01T00:10:00.000Z","data":{"runId":"run-cand-1","seq":1,"outcome":"completed","durationMs":1200,"usage":{"inputTokens":120,"outputTokens":60}}}
+{"type":"pipeline-run/run-end","timestamp":"2026-03-01T00:11:00.000Z","data":{"runId":"run-cand-1","stopReason":"completed","durationMs":4000}}
