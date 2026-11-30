@@ -197,6 +197,11 @@
         "at": { "$ref": "#/definitions/isoTime" },
         "tool_name": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$" },
         "file_alias": { "$ref": "#/definitions/id" },
+        "source_seq": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "合并后的全局源行号（1-based）；单输入时即源行号，多输入时按 canonical 顺序累加。只含行号，不含原文。"
+        },
         "refs": {
           "type": "array",
           "items": { "$ref": "#/definitions/id" }

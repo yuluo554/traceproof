@@ -106,33 +106,41 @@ VerbMissing: 未注册的器官：no-such          # 退出码 3
 其中「脱敏前置」这条是**结构性**验证：证据里的敏感键在 `makeRecord` 返回时就已是 `MASK`，
 并且序列化后的账本里搜不到原始值。
 
-## 10. R2 主体（R2.2a 已实现 ingest / prove / bundle build / bundle verify 并用真实 Codex 实测）
+## 10. R2 主体（R2.2b 已实现 ingest / prove / bundle build / bundle verify，并用多份真实 Codex 导出完成跨会话与第三方独立重建）
 
 本页 §1–§9 描述的是**单器官 `check`** 的契约，R2 不改它。产品主体是
 **Agent 工作过程举证包**：`case ingest → case prove → bundle build → bundle verify`，
 四对象为 trace-manifest / claims / evidence-bundle / bundle-verify。
 
 R2.1a 实现前两条命令、R2.1b 实现后两条（**合成日志**打通契约）；R2.2a 用真实
-Codex 导出副本跑通四命令，并检出 `apply_patch` 的 Add/Update/Delete 文件变更、
-真实 claims 与删除/修改事件（跨会话与第三方独立重建仍留 R2.2b）：
+Codex 导出副本跑通四命令，并检出 `apply_patch` 的 Add/Update/Delete 文件变更；
+R2.2b 增加重复 `--input` 多会话合并（canonical 顺序、`source.inputs` 如实）、
+真实 Update 样本检出与仓外独立进程 `full_recompute` 重建：
 
 ```console
-$ traceproof case ingest --input samples/r2-contract/session.synthetic.jsonl \
+$ traceproof case ingest --input <jsonl> [--input <jsonl> ...] \
     --case-id tp-r2-synthetic-0001 --out <dir> --synthetic [--alias-key <text>] [--json]
-$ traceproof case prove --input samples/r2-contract/session.synthetic.jsonl \
+$ traceproof case prove --input <jsonl> [--input <jsonl> ...] \
     --claims samples/r2-contract/claims.example.json --out <dir> --synthetic \
     [--alias-key <text>] [--json]
-$ traceproof case bundle build --input samples/r2-contract/session.synthetic.jsonl \
+$ traceproof case bundle build --input <jsonl> [--input <jsonl> ...] \
     --claims samples/r2-contract/claims.example.json --out <dir> --synthetic \
     [--alias-key <text>] [--json]
 $ traceproof case bundle verify --bundle <dir>/tp-r2-synthetic-0001.bundle.json --out <dir> \
-    [--input <jsonl>] [--claims <claims.json>] [--manifest <manifest.json>] [--json]
+    [--input <jsonl> [--input <jsonl> ...]] [--claims <claims.json>] \
+    [--manifest <manifest.json>] [--json]
 ```
 
 - `ingest` 只读 JSONL，三投影同源，别名化先于入账，先写 `.staging` 再发布
   `<case_id>.manifest.json`；泄漏检查 `findings=0` 才发布。Codex `apply_patch`
   按 V4A 指令行生成 `file_change` 事件（`add`/`update`/`delete` + 路径别名 + 源行号），
   `coverage.file-changes.observed` 按指令条数计；补丁正文不入包。
+- **多输入（R2.2b）**：重复 `--input` 合并为一条时间线；来源清单按
+  （会话起始时间、源 sha256）canonical 排序写入 `source.inputs`，每项如实登记
+  `bytes/sha256/sessions/turns`；`source.bytes` 为字节和、`source.sha256` 为按序
+  拼接字节流的 sha256。参数顺序反转得到字节一致 manifest/bundle；重复 sha 与
+  混 harness 直接拒绝（2）。多会话 `events.sessions`/`turns` 如实累加，缺席型主张
+  仍按「多会话只给单会话 scope」降级 `inconclusive`，不混成单会话统计。
 - `prove` 校验 claims schema/digest/必需 5 对，运行 `rework-evidence` /
   `session-replay` / `tool-ops-attribution`；矩阵四态只到 stdout/`--json`，
   落盘只允许 manifest。`agent-conflict` / `pipeline-run` 不在本批，判 `not_checked`。
@@ -143,18 +151,20 @@ $ traceproof case bundle verify --bundle <dir>/tp-r2-synthetic-0001.bundle.json 
   `status` 只 `blocked`/`candidate`；`raw_included=false`；时间线 ID 唯一；
   矩阵与 claims 逐条对齐；覆盖/摘要/digest 自洽；blocked 时 exit 1，不写成 candidate。
   先写 `.staging` 后发布。当前仅接三个 verb，5/5 claims 产物如实 blocked。
+  R2.2b 起时间线事件显式带 `source_seq`（合并后的全局源行号），Update 指令可按
+  脱敏 `file_alias + source_seq + action` 定位。
 - `bundle verify` 复核 bundle：无原始日志/claims → `bundle_integrity_only`、
   `full_recompute=false`、`rebuilt` 只含 `index`/`claim-matrix`；提供原始日志 + claims
-  才允许 `full_recompute=true`（真实 Codex 副本已实测 matched），且 `rebuilt` 写明 organs。
-  `integrity`/`semantics` 分开、第一处分歧、`trusted_bundle_results=false`；
-  包本身 blocked → exit 1。
+  才允许 `full_recompute=true`，且 `rebuilt` 写明 organs。多输入时逐份对账
+  `source.inputs` 的 sha/字节；输入顺序不影响结果。`integrity`/`semantics` 分开、
+  第一处分歧、`trusted_bundle_results=false`；包本身 blocked → exit 1。
 - **denominator invariant**：任何 bundle object 都基于 5/5 claims；`required_checks`
   少一条即契约违约 3（不设 synthetic 例外）；candidate 正例留 R2.3 五 verb 接齐后再测。
-- 真实 Codex 的聚合（`523488` B / 110 行 / 21 工具 / add 2 / update 0 / delete 1 /
-  `no_test_runs` gap）、矩阵四态、bundle `blocked` 与 verify 口径见
-  [`r2-session-gate.md`](r2-session-gate.md) §10（原始日志不入仓）。
-- 跨会话排序、第二份真实导出的第三方重建、真实 Update 事件样本与
-  `agent-conflict`/`pipeline-run` 接入仍属 R2.2b/R2.3，本页不预支。
+- 真实 Codex 数据见 [`r2-session-gate.md`](r2-session-gate.md)：
+  §10 为 R2.2a 单会话 A（`523488` B / 110 行 / 21 工具 / add 2 / update 0 / delete 1），
+  §11 为 R2.2b 的 B/C 样本、Update 检出、A+B 跨会话排序、负控与第三方独立重建
+  （原始日志一律不入仓）。
+- `agent-conflict`/`pipeline-run` 正式接入与 candidate 正例仍属 R2.3，本页不预支。
 
 - 四对象、四态判定、聚合退出码与文件名/ID 规则：[`r2-traceproof-contract.md`](r2-traceproof-contract.md)
 - 真实 Claude 导出的只读实测、解析缺口与敏感负控：[`r2-session-gate.md`](r2-session-gate.md)

@@ -20,8 +20,8 @@ import type { ClaimsObject, R2Claim } from './claims.js'
 import { R2ContractError } from './errors.js'
 import { scanLeaks, type Aliaser } from './ids.js'
 import {
-  ingestBytes,
-  readInputStable,
+  ingestInputs,
+  readInputsStable,
   scanManifest,
   type IngestResult,
   type Manifest,
@@ -654,12 +654,20 @@ function publishManifest(out: string, manifest: Manifest): void {
       throw new R2ContractError(`输出目录中的 ${objectName(manifest.case_id, 'manifest')} 不是合法 JSON`)
     }
     const checked = requireManifest(existing)
+    const inputsMatch =
+      checked.source.inputs.length === manifest.source.inputs.length &&
+      checked.source.inputs.every(
+        (input, index) =>
+          input.sha256 === manifest.source.inputs[index].sha256 &&
+          input.bytes === manifest.source.inputs[index].bytes,
+      )
     if (
       checked.case_id !== manifest.case_id ||
       checked.synthetic !== manifest.synthetic ||
       checked.source.sha256 !== manifest.source.sha256 ||
       checked.source.bytes !== manifest.source.bytes ||
       checked.source.harness !== manifest.source.harness ||
+      !inputsMatch ||
       checked.integrity.digest !== manifest.integrity.digest
     ) {
       throw new R2ContractError('输出目录中的 manifest 与本次输入不一致（拒绝混用）')
@@ -678,7 +686,7 @@ function publishManifest(out: string, manifest: Manifest): void {
 }
 
 export function proveCase(
-  inputPath: string,
+  inputPaths: readonly string[],
   claims: ClaimsObject,
   out: string,
   synthetic: boolean,
@@ -690,8 +698,7 @@ export function proveCase(
     )
   }
   assertOutputDir(out)
-  const { bytes } = readInputStable(inputPath)
-  const ingest = ingestBytes(bytes, claims.case_id, synthetic, aliaser)
+  const ingest = ingestInputs(readInputsStable(inputPaths), claims.case_id, synthetic, aliaser)
   const manifest = ingest.manifest
   const manifestCheck = validateManifest(manifest)
   if (manifestCheck.issues.length > 0 || manifestCheck.manifest === null) {

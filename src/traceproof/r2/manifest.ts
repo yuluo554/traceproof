@@ -82,6 +82,44 @@ export function validateManifest(value: unknown): ManifestValidation {
   const expectedReader = manifest.source.harness === 'claude' ? 'claude-jsonl' : 'codex-jsonl'
   if (manifest.reader.id !== expectedReader) issues.push('reader: id 与 source.harness 不一致')
 
+  const inputs = manifest.source.inputs as unknown as Array<Loose>
+  if (!Array.isArray(inputs) || inputs.length === 0) {
+    issues.push('source: inputs 不能为空')
+  } else {
+    let bytesSum = 0
+    let turnsSum = 0
+    let sessionsSum = 0
+    const shas = new Set<string>()
+    for (const [index, input] of inputs.entries()) {
+      const inputBytes = Number(input.bytes)
+      const inputTurns = Number(input.turns)
+      const inputSessions = Number(input.sessions)
+      const sha = String(input.sha256)
+      if (!Number.isInteger(inputBytes) || inputBytes < 0) issues.push(`source.inputs[${index}]: bytes 非法`)
+      if (!Number.isInteger(inputTurns) || inputTurns < 0) issues.push(`source.inputs[${index}]: turns 非法`)
+      if (!Number.isInteger(inputSessions) || inputSessions < 0) issues.push(`source.inputs[${index}]: sessions 非法`)
+      if (shas.has(sha)) issues.push(`source.inputs[${index}]: sha256 重复（同一输入不得重复计数）`)
+      shas.add(sha)
+      bytesSum += inputBytes
+      turnsSum += inputTurns
+      sessionsSum += inputSessions
+    }
+    if (bytesSum !== Number(manifest.source.bytes)) {
+      issues.push('source: inputs 字节和必须等于 source.bytes')
+    }
+    if (turnsSum !== Number(events.turns)) {
+      issues.push('source: inputs 轮次和必须等于 events.turns（不得把多会话混成单会话统计）')
+    }
+    if (sessionsSum < Number(events.sessions)) {
+      issues.push('source: inputs 会话数之和不能小于 events.sessions')
+    }
+    for (const [index, input] of inputs.entries()) {
+      if (Number(input.sessions) > Number(events.sessions)) {
+        issues.push(`source.inputs[${index}]: 单输入会话数不能大于 events.sessions`)
+      }
+    }
+  }
+
   const codes = manifest.gaps.map((gap) => gap.code)
   if (new Set(codes).size !== codes.length) issues.push('gaps: code 重复（应按 code 合并计数）')
 

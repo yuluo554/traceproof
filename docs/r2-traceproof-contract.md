@@ -1,11 +1,12 @@
-# traceproof R2 · 过程举证包契约（R2.0，R2.1a 实现 ingest/prove，R2.1b 实现 bundle，R2.2a 真实 Codex 实测）
+# traceproof R2 · 过程举证包契约（R2.0，R2.1a 实现 ingest/prove，R2.1b 实现 bundle，R2.2a 真实 Codex 实测，R2.2b 多会话与第三方重建）
 
 > 本页是 R2 过程举证包的契约。R2.0 定义四对象、脱敏前置、四态判定、聚合退出码
 > 与文件名规则，并用一份真实会话导出证明格式适配可行。**R2.1a 已实现
 > `case ingest` 与 `case prove`**（合成日志 + 三个核心 verb）；**R2.1b 已实现
 > `bundle build` 与 `bundle verify`**（合成自检）；**R2.2a 已用真实 Codex 导出
-> 跑通 ingest/prove/bundle/verify，并检出 apply_patch 的 Add/Update/Delete 文件变更**
-> （跨会话排序与第三方独立重建留 R2.2b）。
+> 跑通 ingest/prove/bundle/verify，并检出 apply_patch 的 Add/Update/Delete 文件变更**；
+> **R2.2b 补齐多输入跨会话合并、真实 Update 事件检出与仓外独立进程
+> `full_recompute` 重建**。
 > 单器官 `traceproof check <slug>` 的契约（账本三态、痕迹节点、退出码 0/1/2/3）
 > 不受本页影响，仍以 [`traceproof.md`](traceproof.md) 为准。
 
@@ -13,10 +14,10 @@
 
 | 命令 | 状态 | 说明 |
 |---|---|---|
-| `case ingest` | **已实现**（R2.1a；R2.2a 真实 Codex 实测） | 只读 JSONL；harness `claude`/`codex`；三投影同源；别名前置于入账；`.staging` 校验后发布 `<case_id>.manifest.json`；Codex `apply_patch` 的 Add/Update/Delete 逐指令行进入 `file_change` 事件 |
-| `case prove` | **已实现**（R2.1a；R2.2a 真实 Codex 实测） | claims schema/digest/必需 5 对；运行 `rework-evidence` / `session-replay` / `tool-ops-attribution`；矩阵只到 stdout/`--json`；落盘只允许 manifest |
-| `bundle build` | **已实现**（R2.1b；R2.2a 真实 Codex 实测） | 复用 ingest/prove 的同一读取与器官执行；组装 evidence-bundle；先 `.staging` 后发布；blocked 不写成 candidate |
-| `bundle verify` | **已实现**（R2.1b；R2.2a 真实 Codex 实测） | integrity 与 semantics 分开；无 raw/claims 只能 `bundle_integrity_only`；提供 raw+claims 才走 `full_recompute`（真实 Codex 副本已实测） |
+| `case ingest` | **已实现**（R2.1a；R2.2a 真实 Codex 实测；R2.2b 多输入） | 只读 JSONL；harness `claude`/`codex`；重复 `--input` 按 canonical 顺序合并，`source.inputs` 如实登记每份 sessions/turns；三投影同源；别名前置于入账；`.staging` 校验后发布 `<case_id>.manifest.json`；Codex `apply_patch` 的 Add/Update/Delete 逐指令行进入 `file_change` 事件 |
+| `case prove` | **已实现**（R2.1a；R2.2a 真实 Codex 实测；R2.2b 多输入） | claims schema/digest/必需 5 对；运行 `rework-evidence` / `session-replay` / `tool-ops-attribution`；矩阵只到 stdout/`--json`；落盘只允许 manifest |
+| `bundle build` | **已实现**（R2.1b；R2.2a 真实 Codex 实测；R2.2b 多输入） | 复用 ingest/prove 的同一读取与器官执行；组装 evidence-bundle；时间线事件带 `source_seq`；先 `.staging` 后发布；blocked 不写成 candidate |
+| `bundle verify` | **已实现**（R2.1b；R2.2a 真实 Codex 实测；R2.2b 多输入与真实第三方重建） | integrity 与 semantics 分开；无 raw/claims 只能 `bundle_integrity_only`；提供 raw（可多份）+claims 才走 `full_recompute`（真实 Codex 副本已在仓外独立进程实测 match） |
 
 R2.1a 的输入是合成日志 `samples/r2-contract/session.synthetic.jsonl`
 （`synthetic=true`，敏感形态用 `<EMAIL>` / `<ABS_PATH>` / `<SECRET>` 惰性占位符，
@@ -104,7 +105,8 @@ R2.2a 起，读取器**只解析指令行类型与路径**，为每条 `*** Add 
 
 - `kind=file_change`，`action` = `add` / `update` / `delete`；
 - `file_alias` = 路径别名（HMAC 前 12 位，路径分隔符先归一）；
-- 事件节点挂到对应工具调用的 `session/turn/tool`，`seq` 为源行号（非序列化字段）；
+- 事件节点挂到对应工具调用的 `session/turn/tool`，源行号在 ingest 时间线里以非枚举
+  字段保存，bundle 里显式输出为 `source_seq`（多输入时为合并后的全局源行号）；
 - **补丁正文不进入任何对象**；`records` 投影里的指令行路径同样先别名化，
   因此 `rework-evidence` 的 findings 与 claims 矩阵不会回显原路径；
 - `coverage.file-changes.observed` 按**指令行条数**计，不再按工具调用条数计；
@@ -114,6 +116,23 @@ R2.2a 起，读取器**只解析指令行类型与路径**，为每条 `*** Add 
   `file_adds` / `file_updates` / `file_deletes` 期望键，由 prove 以
   `file_change` 节点或完整覆盖窗口给出 `refuted`/`claim`。
 
+### 3.5 多输入合并与跨会话排序（R2.2b）
+
+`case ingest` / `case prove` / `bundle build` / `bundle verify` 均接受**重复
+`--input`**。合并规则固定，不按命令行顺序：
+
+1. 每份输入独立解析并识别 harness；**混 harness 直接拒绝（2）**；
+2. 来源按（会话起始时间升序、源 sha256 升序）canonical 排序，无时间戳的输入排最后；
+3. **重复 sha256 直接拒绝（2）**，不重复计数；
+4. 时间线/records 按「输入块顺序 + 输入内行号」展开，`source_seq` 是合并后的
+   全局源行号（1-based），`events.sessions` / `turns` 按会话累加，绝不把多会话
+   折叠成单会话统计；
+5. 缺席型主张在多会话下仍只给单会话 scope，因此降级 `inconclusive`
+   （`missing:["multi-session-scope"]`），不因「合并了」就放宽缺席门。
+
+同一组输入无论参数顺序如何，manifest 与 bundle 的字节一致（实测见
+[`r2-session-gate.md`](r2-session-gate.md) §11）。
+
 ## 4. trace-manifest
 
 | 字段 | 约束 |
@@ -122,7 +141,8 @@ R2.2a 起，读取器**只解析指令行类型与路径**，为每条 `*** Add 
 | `source.harness` | `claude` / `codex`（**未知 harness 直接拒绝**） |
 | `source.harness_versions` | 导出内出现的 harness 版本集合（字符串数组） |
 | `source.format` | 固定 `jsonl` |
-| `source.bytes` / `source.sha256` | 源文件字节数与 sha256（**缺 sha 直接拒绝**） |
+| `source.bytes` / `source.sha256` | 来源聚合字节数与 sha256（**缺 sha 直接拒绝**）：`bytes` 为各输入之和，`sha256` 为按 canonical 顺序拼接的字节流的 sha256；单输入时等于唯一输入 |
+| `source.inputs` | 来源清单（≥1）：每项 `bytes` / `sha256` / `sessions` / `turns`，顺序即 canonical 顺序；`sessions/turns` 是该输入内如实的会话数与轮次数。校验器要求字节和 = `source.bytes`、轮次和 = `events.turns` |
 | `source.read_only` / `unchanged_after_read` | 必须都为 `true` |
 | `reader.id` / `reader.version` / `reader.projections` | 读取器身份与三投影 |
 | `events.lines_total/parsed/blank/bad` | 行账：`parsed + blank + bad = total` |
@@ -231,7 +251,7 @@ R2.2a 起，读取器**只解析指令行类型与路径**，为每条 `*** Add 
 | 字段 | 约束 |
 |---|---|
 | `input_declaration.raw_trace_present` | 复核方手上是否**真的有原始日志** |
-| `input_declaration.raw_trace_sha256` | 有则给 sha，无则 `null`；与 `raw_trace_present` 必须一致 |
+| `input_declaration.raw_trace_sha256` | 有则给聚合 sha（多输入为按 canonical 顺序拼接字节流的 sha256），无则 `null`；与 `raw_trace_present` 必须一致 |
 | `input_declaration.bundle_sha256` | `<case>.bundle.json` 文件字节的 sha256 |
 | `input_declaration.bundle_digest` | 必须等于 `bundle.digest` |
 | `scope` | `full_recompute` / `bundle_integrity_only` |
@@ -249,6 +269,9 @@ R2.2a 起，读取器**只解析指令行类型与路径**，为每条 `*** Add 
 3. 完整性（文件字节、digest、事件 ID 唯一）与语义（矩阵、覆盖、脱敏政策）分开记录；
    第一处分歧写进对应检查的 `first_divergence`。
 4. `result=match` 要求两项检查都是 `ok`；`exit_code` 跟随聚合规则（包本身被阻断则为 1）。
+5. **多输入（R2.2b）**：原始日志可用重复 `--input` 提供；integrity 逐份对账
+   `manifest.source.inputs` 的 sha/字节，并按 canonical 顺序重算聚合 sha；输入顺序
+   不影响结果。`timeline` / `redaction` 仍不从包内数字重建（别名 key 不入包）。
 
 ## 8. 聚合退出码
 
@@ -329,10 +352,11 @@ R2 聚合层**调用**器官，不复制规则：
 ### 13.1 命令
 
 ```console
-$ traceproof case bundle build --input <jsonl> --claims <claims.json> --out <dir> \
-    [--synthetic] [--alias-key <text>] [--json]
+$ traceproof case bundle build --input <jsonl> [--input <jsonl> ...] \
+    --claims <claims.json> --out <dir> [--synthetic] [--alias-key <text>] [--json]
 $ traceproof case bundle verify --bundle <bundle.json> --out <dir> \
-    [--input <jsonl>] [--claims <claims.json>] [--manifest <manifest.json>] [--json]
+    [--input <jsonl> [--input <jsonl> ...]] [--claims <claims.json>] \
+    [--manifest <manifest.json>] [--json]
 ```
 
 ### 13.2 build
@@ -360,13 +384,15 @@ $ traceproof case bundle verify --bundle <bundle.json> --out <dir> \
 
 1. **无原始日志或没有 claims → `bundle_integrity_only`**：`full_recompute=false`，
    `rebuilt` 只允许 `index` / `claim-matrix`，`not_rebuilt` 写明 `organs`/`timeline`/`redaction`。
-2. **原始日志 + claims 同时提供 → `full_recompute=true`**（仅合成自检；真实日志第三方
-   复核属 R2.2）：用原始日志与 claims 重跑同一读取 + 三个 verb，`rebuilt` 写明 `organs`；
-   包内数字只用于比较，不作为重算输入。`timeline`/`redaction` 不从包内数字重建
-   （别名 key 不入包，事件 ID 无法复原），故列入 `not_rebuilt`。
+2. **原始日志 + claims 同时提供 → `full_recompute=true`**：用原始日志（可多份）与
+   claims 重跑同一读取 + 三个 verb，`rebuilt` 写明 `organs`；包内数字只用于比较，
+   不作为重算输入。`timeline`/`redaction` 不从包内数字重建（别名 key 不入包，
+   事件 ID 无法复原），故列入 `not_rebuilt`。R2.2b 已在仓外独立进程用真实导出
+   完成一次 `full_recompute`（见 [`r2-session-gate.md`](r2-session-gate.md) §11）。
 3. **integrity 与 semantics 分开**：
    - integrity：bundle 文件字节 sha256、`digest` 自洽、`event_count`、`event_id` 唯一、
-     四态计数和、原始日志 sha/字节与 manifest 对账；第一处分歧写进 `integrity.first_divergence`。
+     四态计数和、原始日志（逐份 + 聚合）sha/字节与 `manifest.source.inputs` 对账；
+     第一处分歧写进 `integrity.first_divergence`。
    - semantics：矩阵四态/`evidence_ref` 落点、`scope` 会话与轮次、覆盖六域、`evidence_summary`、
      `redaction` 政策、claims 对齐、full_recompute 逐项比较；第一处分歧写进
      `semantics.first_divergence`。

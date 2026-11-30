@@ -25,7 +25,7 @@ import { buildBundle, requireBundle, serializeBundle } from './r2/bundle.js'
 import { readClaimsFile } from './r2/claims.js'
 import { R2ContractError, R2InputError } from './r2/errors.js'
 import { Aliaser, isValidCaseId, randomAliasKey, scanLeaks } from './r2/ids.js'
-import { ingestFile, scanManifest } from './r2/ingest.js'
+import { ingestFiles, scanManifest } from './r2/ingest.js'
 import { validateManifest } from './r2/manifest.js'
 import { proveCase } from './r2/prove.js'
 import { assertOutputDir, discardStaged, publishStaged, writeStaged } from './r2/store.js'
@@ -36,14 +36,14 @@ const HELP = `traceproof —— 取证账本引擎
 用法：
   traceproof list [--json]                              列出器官
   traceproof check <slug> --input <file|-> [--basis <f>] [--json]
-  traceproof case ingest --input <jsonl> --case-id <id> --out <dir>
+  traceproof case ingest --input <jsonl> [--input <jsonl> ...] --case-id <id> --out <dir>
                          [--synthetic] [--alias-key <text>] [--json]
-  traceproof case prove --input <jsonl> --claims <claims.json> --out <dir>
+  traceproof case prove --input <jsonl> [--input <jsonl> ...] --claims <claims.json> --out <dir>
                         [--synthetic] [--alias-key <text>] [--json]
-  traceproof case bundle build --input <jsonl> --claims <claims.json> --out <dir>
+  traceproof case bundle build --input <jsonl> [--input <jsonl> ...] --claims <claims.json> --out <dir>
                                [--synthetic] [--alias-key <text>] [--json]
   traceproof case bundle verify --bundle <bundle.json> --out <dir>
-                                [--input <jsonl>] [--claims <claims.json>]
+                                [--input <jsonl> [--input <jsonl> ...]] [--claims <claims.json>]
                                 [--manifest <manifest.json>] [--json]
   traceproof --version
 
@@ -224,7 +224,7 @@ function reportR2Error(error: unknown): number {
 }
 
 function cmdIngest(args: readonly string[]): number {
-  let input: string | undefined
+  let inputs: string[] | undefined
   let caseId: string | undefined
   let out: string | undefined
   let synthetic = false
@@ -235,7 +235,7 @@ function cmdIngest(args: readonly string[]): number {
       args: [...args],
       allowPositionals: false,
       options: {
-        input: { type: 'string' },
+        input: { type: 'string', multiple: true },
         'case-id': { type: 'string' },
         out: { type: 'string' },
         synthetic: { type: 'boolean', default: false },
@@ -243,7 +243,7 @@ function cmdIngest(args: readonly string[]): number {
         json: { type: 'boolean', default: false },
       },
     })
-    input = parsed.values.input
+    inputs = parsed.values.input
     caseId = parsed.values['case-id']
     out = parsed.values.out
     synthetic = parsed.values.synthetic === true
@@ -253,7 +253,7 @@ function cmdIngest(args: readonly string[]): number {
     process.stderr.write(`用法错误：${(error as Error).message}\n`)
     return EXIT_INPUT
   }
-  if (!input || !caseId || !out) {
+  if (!inputs || inputs.length === 0 || !caseId || !out) {
     process.stderr.write('用法错误：case ingest 需要 --input / --case-id / --out\n')
     return EXIT_INPUT
   }
@@ -264,7 +264,7 @@ function cmdIngest(args: readonly string[]): number {
   try {
     assertOutputDir(out)
     const aliaser = new Aliaser(aliasKeyOf(aliasKey))
-    const result = ingestFile(input, caseId, synthetic, aliaser)
+    const result = ingestFiles(inputs, caseId, synthetic, aliaser)
     const checked = validateManifest(result.manifest)
     if (checked.issues.length > 0 || checked.manifest === null) {
       throw new R2ContractError(`manifest 自检失败：${checked.issues.slice(0, 3).join('；')}`)
@@ -311,7 +311,7 @@ function cmdIngest(args: readonly string[]): number {
 }
 
 function cmdProve(args: readonly string[]): number {
-  let input: string | undefined
+  let inputs: string[] | undefined
   let claimsPath: string | undefined
   let out: string | undefined
   let synthetic = false
@@ -322,7 +322,7 @@ function cmdProve(args: readonly string[]): number {
       args: [...args],
       allowPositionals: false,
       options: {
-        input: { type: 'string' },
+        input: { type: 'string', multiple: true },
         claims: { type: 'string' },
         out: { type: 'string' },
         synthetic: { type: 'boolean', default: false },
@@ -330,7 +330,7 @@ function cmdProve(args: readonly string[]): number {
         json: { type: 'boolean', default: false },
       },
     })
-    input = parsed.values.input
+    inputs = parsed.values.input
     claimsPath = parsed.values.claims
     out = parsed.values.out
     synthetic = parsed.values.synthetic === true
@@ -340,14 +340,14 @@ function cmdProve(args: readonly string[]): number {
     process.stderr.write(`用法错误：${(error as Error).message}\n`)
     return EXIT_INPUT
   }
-  if (!input || !claimsPath || !out) {
+  if (!inputs || inputs.length === 0 || !claimsPath || !out) {
     process.stderr.write('用法错误：case prove 需要 --input / --claims / --out\n')
     return EXIT_INPUT
   }
   try {
     const claims = readClaimsFile(claimsPath)
     const aliaser = new Aliaser(aliasKeyOf(aliasKey))
-    const result = proveCase(input, claims, out, synthetic, aliaser)
+    const result = proveCase(inputs, claims, out, synthetic, aliaser)
     const report = result.report
     if (asJSON) {
       console.log(JSON.stringify(report, null, 2))
@@ -375,7 +375,7 @@ function cmdProve(args: readonly string[]): number {
 }
 
 function cmdBundleBuild(args: readonly string[]): number {
-  let input: string | undefined
+  let inputs: string[] | undefined
   let claimsPath: string | undefined
   let out: string | undefined
   let synthetic = false
@@ -386,7 +386,7 @@ function cmdBundleBuild(args: readonly string[]): number {
       args: [...args],
       allowPositionals: false,
       options: {
-        input: { type: 'string' },
+        input: { type: 'string', multiple: true },
         claims: { type: 'string' },
         out: { type: 'string' },
         synthetic: { type: 'boolean', default: false },
@@ -394,7 +394,7 @@ function cmdBundleBuild(args: readonly string[]): number {
         json: { type: 'boolean', default: false },
       },
     })
-    input = parsed.values.input
+    inputs = parsed.values.input
     claimsPath = parsed.values.claims
     out = parsed.values.out
     synthetic = parsed.values.synthetic === true
@@ -404,14 +404,14 @@ function cmdBundleBuild(args: readonly string[]): number {
     process.stderr.write(`用法错误：${(error as Error).message}\n`)
     return EXIT_INPUT
   }
-  if (!input || !claimsPath || !out) {
+  if (!inputs || inputs.length === 0 || !claimsPath || !out) {
     process.stderr.write('用法错误：case bundle build 需要 --input / --claims / --out\n')
     return EXIT_INPUT
   }
   try {
     const claims = readClaimsFile(claimsPath)
     const aliaser = new Aliaser(aliasKeyOf(aliasKey))
-    const result = proveCase(input, claims, out, synthetic, aliaser)
+    const result = proveCase(inputs, claims, out, synthetic, aliaser)
     const bundle = buildBundle(result, claims)
     const context = {
       claims,
@@ -454,7 +454,7 @@ function cmdBundleBuild(args: readonly string[]): number {
 function cmdBundleVerify(args: readonly string[]): number {
   let bundlePath: string | undefined
   let out: string | undefined
-  let input: string | undefined
+  let inputs: string[] | undefined
   let claimsPath: string | undefined
   let manifestPath: string | undefined
   let asJSON = false
@@ -465,7 +465,7 @@ function cmdBundleVerify(args: readonly string[]): number {
       options: {
         bundle: { type: 'string' },
         out: { type: 'string' },
-        input: { type: 'string' },
+        input: { type: 'string', multiple: true },
         claims: { type: 'string' },
         manifest: { type: 'string' },
         json: { type: 'boolean', default: false },
@@ -473,7 +473,7 @@ function cmdBundleVerify(args: readonly string[]): number {
     })
     bundlePath = parsed.values.bundle
     out = parsed.values.out
-    input = parsed.values.input
+    inputs = parsed.values.input
     claimsPath = parsed.values.claims
     manifestPath = parsed.values.manifest
     asJSON = parsed.values.json === true
@@ -487,7 +487,7 @@ function cmdBundleVerify(args: readonly string[]): number {
   }
   try {
     const result = verifyBundleFile(bundlePath, out, {
-      ...(input === undefined ? {} : { inputPath: input }),
+      ...(inputs === undefined ? {} : { inputPaths: inputs }),
       ...(claimsPath === undefined ? {} : { claimsPath }),
       ...(manifestPath === undefined ? {} : { manifestPath }),
     })

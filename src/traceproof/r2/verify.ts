@@ -24,7 +24,9 @@ import { readClaimsFile, type ClaimsObject } from './claims.js'
 import { R2ContractError, R2InputError } from './errors.js'
 import { Aliaser, isValidCaseId, randomAliasKey, scanLeaks } from './ids.js'
 import {
-  ingestBytes,
+  aggregateSource,
+  ingestInputs,
+  orderInputs,
   readInputStable,
   scanManifest,
   type IngestResult,
@@ -82,7 +84,7 @@ export interface VerifyReport {
 }
 
 export interface VerifyOptions {
-  readonly inputPath?: string
+  readonly inputPaths?: readonly string[]
   readonly claimsPath?: string
   readonly manifestPath?: string
 }
@@ -141,6 +143,7 @@ function checkResult(issues: readonly BundleValidationIssue[]): VerifyCheck {
 interface RawInput {
   readonly sha256: string
   readonly bytes: number
+  readonly inputs: ReadonlyArray<{ readonly sha256: string; readonly bytes: number }>
 }
 
 function checkIntegrity(
@@ -162,6 +165,23 @@ function checkIntegrity(
         path: 'input_declaration.raw_trace_bytes',
         message: `原始日志字节 ${raw.bytes} 与 manifest ${manifest.source.bytes} 不等`,
       })
+    }
+    const expectedInputs = manifest.source.inputs
+    if (expectedInputs.length !== raw.inputs.length) {
+      issues.push({
+        path: 'source.inputs',
+        message: `manifest 来源 ${expectedInputs.length} 份与输入声明 ${raw.inputs.length} 份不等`,
+      })
+    } else {
+      for (const [index, input] of expectedInputs.entries()) {
+        if (input.sha256 !== raw.inputs[index].sha256 || input.bytes !== raw.inputs[index].bytes) {
+          issues.push({
+            path: `source.inputs[${index}]`,
+            message: `第 ${index + 1} 份输入的 sha/字节与 manifest 不等`,
+          })
+          break
+        }
+      }
     }
   }
   if (context.timeline !== undefined && bundle.timeline.events.length !== context.timeline.length) {
@@ -529,13 +549,21 @@ export function verifyBundleFile(bundlePath: string, out: string, options: Verif
       throw new R2ContractError('manifest.synthetic 与 bundle 不一致')
     }
   }
-  const rawStable =
-    options.inputPath === undefined ? null : readInputStable(options.inputPath)
-  const raw = rawStable === null ? null : { sha256: rawStable.sha256, bytes: rawStable.bytesCount }
+  const rawBytes =
+    options.inputPaths === undefined || options.inputPaths.length === 0
+      ? null
+      : options.inputPaths.map((path) => readInputStable(path).bytes)
+  const raw =
+    rawBytes === null
+      ? null
+      : (() => {
+          const aggregate = aggregateSource(orderInputs(rawBytes))
+          return { sha256: aggregate.sha256, bytes: aggregate.bytes, inputs: aggregate.inputs }
+        })()
 
   let recomputed: RecomputeResult | null = null
-  if (rawStable !== null && claims !== null) {
-    const ingest = ingestBytes(rawStable.bytes, claims.case_id, claims.synthetic, new Aliaser(randomAliasKey()))
+  if (rawBytes !== null && claims !== null) {
+    const ingest = ingestInputs(rawBytes, claims.case_id, claims.synthetic, new Aliaser(randomAliasKey()))
     const checked = validateManifest(ingest.manifest)
     if (checked.issues.length > 0 || checked.manifest === null) {
       throw new R2ContractError(`重算 manifest 自检失败：${checked.issues.slice(0, 3).join('；')}`)

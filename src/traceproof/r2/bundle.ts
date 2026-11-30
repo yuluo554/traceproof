@@ -17,6 +17,7 @@ import { R2ContractError } from './errors.js'
 import { isValidCaseId, scanLeaks } from './ids.js'
 import { prettyJSON } from './canon.js'
 import type { IngestStats, Manifest, TimelineEvent } from './ingest.js'
+import { sourceSeqOf } from './ingest.js'
 import type { EvidenceRef, MatrixRow, ProveResult } from './prove.js'
 import { validateNamed } from './schema.js'
 
@@ -113,8 +114,9 @@ const LIMITS_BASE = [
   '过程证据只回答会话内过程主张，不等于最终工件质量或字节级验收结论。',
   'bundle 不含原始日志；时间线节点为 HMAC 别名，跨包不可关联，key 不入包。',
   'R2.2a 仅连接 rework-evidence / session-replay / tool-ops-attribution；agent-conflict / pipeline-run 未接入。',
-  'bundle_integrity_only 只核对包内一致性；full_recompute 需提供原始日志 + claims，第三方独立复核仍属 R2.2b。',
+  'bundle_integrity_only 只核对包内一致性；full_recompute 需提供原始日志 + claims（R2.2b 已在仓外独立进程完成一次真实日志重建）。',
   '不采信包内自述数字作为复核输入；缺席型 claim 仅在对应证据域 complete 时成立。',
+  '多会话输入按 canonical 顺序（会话起始时间、源 sha256）合并；source_seq 是合并后的全局源行号，不含原文。',
 ] as const
 
 function plain<T>(value: T): T {
@@ -180,7 +182,14 @@ export function buildBundle(prove: ProveResult, claims: ClaimsObject): Bundle {
   const manifest = prove.manifest
   const ingest = prove.ingest
   const status: BundleStatus = report.exit_code === 0 ? 'candidate' : 'blocked'
-  const events = plain([...ingest.timeline]) as TimelineEvent[]
+  // bundle 显式输出 source_seq（多输入合并后的全局源行号），供按 alias+seq+kind 定位；
+  // 它只是行号，不含原文。事件 ID 仍是 HMAC 别名。
+  const events = ingest.timeline.map((event) => {
+    const copy = plain(event) as TimelineEvent
+    const seq = sourceSeqOf(event)
+    if (seq !== null) copy.source_seq = seq
+    return copy
+  }) as TimelineEvent[]
   const rows = plain([...report.claims_matrix]) as BundleRow[]
   const domains = plain([...manifest.coverage.domains]) as BundleDomain[]
   const gaps = manifest.gaps.map((gap) => ({ code: gap.code, count: gap.count }))

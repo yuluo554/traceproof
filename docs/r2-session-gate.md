@@ -187,10 +187,11 @@ claims 对齐/四态计数/`scope` 可解析/缺席型 `claim` 必须有完整�
 
 ## 8. 已知边界与 R2.2 硬门
 
-> **R2.2a 更新（2026-11-30）**：本节 §1 / §4 / §5 对 **Codex 工具路径**的限制已被
-> 真实 Codex 导出实跑覆盖（见 §10）；未覆盖部分收敛为：跨会话排序、真实第二份
-> 导出的第三方重建（R2.2b），以及 Claude 侧工具路径的真实样本仍为 0。R2.2a 不把
-> 单会话样本外推成多 agent / pipeline 已判。
+> **R2.2b 更新（2026-11-30）**：本节 §1 / §4 / §5 对 **Codex 工具路径**的限制已被
+> 真实 Codex 导出实跑覆盖（§10 单会话 A；§11 的 B/C 与 A+B 多会话）；跨会话排序、
+> 真实第二份导出的第三方 `full_recompute` 重建、真实 Update 事件均已在 §11 实测。
+> 仍未覆盖：Claude 侧工具路径真实样本为 0，`agent-conflict`/`pipeline-run` 正式接入
+> 与 candidate 正例属 R2.3。单会话样本仍不外推成多 agent / pipeline 已判。
 
 1. **本机真实 Claude 导出没有工具事件**：两份都是 API 失败会话，`tool_use`/`tool_result` 均为 0；
    Codex 真实导出已在 R2.2a 检出 21 次工具调用与 3 条文件变更事件（§10），
@@ -343,3 +344,147 @@ claims 文件：
   已确认存在，但本批**不做跨会话排序/多 agent 判定**；单会话仍不得判无冲突。
 - 第三方独立重建、跨会话时间线与真实 Update 事件样本留 R2.2b；
   candidate 正例仍留 R2.3（五 verb 接齐后）。
+
+## 11. R2.2b · 第二真实样本、跨会话排序与第三方独立重建（2026-11-30）
+
+本节记录 **第二份真实 Codex 导出 B**、**真实 Update 样本 C** 与 **A+B 跨会话合并**的
+只读实测。原始 JSONL、真实路径/会话/工具 ID 与消息文本**均未入仓**；仓库只新增
+脱敏 claims `samples/r2-real/claims.codex-real-b.json` /
+`claims.codex-real-c.json`。所有副本在仓外 `%TEMP%`，读取前后源 sha 一致。
+
+### 11.1 B / C 输入实测（复核审计预研）
+
+| 项 | B（第二真实会话） | C（真实 Update 样本） |
+|---|---:|---:|
+| 字节数 | `101395` | `915418` |
+| sha256（读取前 = 读取后） | `ee52a68d0efa66f53c38020f99575d4746a7e5961b5f87099b42608faa765d80` | `6137fc66777edff0524d047c8f211e1402d47ed76c6e934effb9c6ff829d6ea4` |
+| 行数（parsed / blank / bad） | 34 / 0 / 0 | 338 / 0 / 0 |
+| 会话数 / 轮次数 | 1 / 2 | 1 / 5 |
+| 工具调用 / 配对 | 5 / 5（`exec_command` 5） | 63 / 63（`exec_command` 51、`load_workspace_dependencies` 1、`apply_patch` 6、`write_stdin` 5） |
+| `apply_patch` 调用 / 指令行 | 0 / 0 | 6 / **Add 2、Update 2、Delete 2** |
+| 文件变更事件 | 0 | **6**（两条路径各 3 条，见下表） |
+| 测试运行 | 0 | 0 |
+| 未知事件 | 0 | **1**（`web_search_call`，无 `call_id`/结果，按 `unmapped_event_type` 计） |
+| 覆盖 | `partial`：conversation/tool-events/file-changes/test-runs=`complete`；pipeline/multi=`not_applicable` | `partial`：conversation=`complete`；tool-events/file-changes/test-runs=`partial`；pipeline/multi=`not_applicable` |
+| gaps | `no_file_changes=1`、`no_test_runs=1` | `no_test_runs=1`、`unmapped_event_type=1` |
+| manifest digest | `sha256:0684dcf30583651d97ff0bc8389ef903deb5d9d9fd337a963bc3ae66e810a044` | `sha256:95a9b2e3d73fb863e3107f793c15b4a7a9107bb243c65472b21f371872a0fcc5` |
+| 格式指纹 | `sha256:a9ef2ebbf73fbeff1a4952ed8521e88c6c07813ededea3fb2ef78e79bce1127c` | `sha256:103053d64ed0c82cf96a4da00a0f7bc30988338b33e389b999b405441236f9f5` |
+| 时间范围 | `2026-07-09T05:48:37.145Z` → `05:51:00.171Z` | `2026-07-04T08:39:38.536Z` → `09:12:16.793Z` |
+
+B 的 5 次工具调用全部为 `exec_command`，无写类指令，因此 `file-changes` 覆盖
+`complete` 且 observed=0（有工具事件、确无文件写入），同时 `no_file_changes` /
+`no_test_runs` 作为缺口如实登记。C 的 6 条 `apply_patch` 指令行定位：
+
+| 源行 | 指令 | 脱敏路径别名 |
+|---:|---|---|
+| 64 | add | `fi-6300d80693dd` |
+| 91 | delete | `fi-6300d80693dd` |
+| 179 | add | `fi-db715f951f2a` |
+| 191 | **update** | `fi-db715f951f2a` |
+| 206 | **update** | `fi-db715f951f2a` |
+| 323 | delete | `fi-db715f951f2a` |
+
+C 的 `web_search_call`（源行 202）没有 `call_id` 与工具结果，读取器不把它硬塞成
+工具调用：如实计入 `unmapped_event_type`，并把 tool-events/file-changes/test-runs
+降为 `partial`。这不是「解析成功也报缺口」的装饰，而是它确实让对应域不可判。
+
+### 11.2 真实 claims 与矩阵（synthetic=false，5/5）
+
+| 项 | B | C |
+|---|---|---|
+| claims 文件 | `claims.codex-real-b.json`，sha256 `5688a39e9e891ca92cb02c63bcb1ddac1cf8585ccef74519ee37037ea6ccf4bc` | `claims.codex-real-c.json`，sha256 `0134df1b06e78270b884948ef656d9d9e220b5fb36d5c5f27fe3cec485da1961` |
+| claims digest | `sha256:d0ef35b417f71030524f353397fd67e00a731a899cf9af9df2a05b5f11a0763c` | `sha256:f53acfe2f6e83e07c875ae4cf111b489da6fbe270d41107edee1d9aa7188bae2` |
+| 主张数 / 必需 | 5 / 5（每对 5/5 各 1 条 required） | 7 / 5（另 2 条 Add/Delete 检出为非必需） |
+| 矩阵 | claim 2 / refuted 0 / inconclusive 1 / not_checked 2 | claim 0 / refuted 3 / inconclusive 2 / not_checked 2 |
+| bundle digest | `sha256:8c40506826a2d8e388cdbb73e0292fd7a2a1728aee0180d143a1621528d25f1d` | `sha256:a496ffbc65bc17a0faf224a9d488f47ee61b5779cb138d804c7284c9984f1d4f` |
+| bundle 文件 sha256 | `d88dd9d9913c6ff52ed4f9e58a7b42e8db491364a7c9914d14e2d42620a5ef26` | `77cbc8ea145f49ec95930ea3a86ce13053323c6d31536699f8ac220c3b509588` |
+| status / exit | `blocked` / 1 | `blocked` / 1 |
+| `raw_included` / leak | `false` / `findings=0` | `false` / `findings=0` |
+| 时间线事件 | 34 | 344 |
+
+- B 的必需主张：无写入 `claim`、工具总量 5/0/无恢复 `claim`；无测试运行
+  `inconclusive(test-runs)`；单 agent 与 pipeline `not_checked`（`multi-agent-export` /
+  `pipeline-events`）。`not_checked` 没有写成 `claim`。
+- C 的必需主张：**Update 检出**（`file_updates: 0` 被 2 条 update 推翻）、
+  无测试运行 `inconclusive`、工具总量 63/7/已恢复但因 `tool-events=partial`
+  降为 `inconclusive`、单 agent 与 pipeline `not_checked`。两条非必需主张分别由
+  Add 2 与 Delete 2 推翻，同样如实 `refuted`。
+- **Update 可定位**：`codex-real-c-update-detected` 的矩阵行
+  `refuted`，`evidence_ref` = `ev-eff61ea09e06`；该 bundle 事件
+  `kind=file_change`、`action=update`、`file_alias=fi-db715f951f2a`、
+  `source_seq=191`；summary 原文为「更新文件变更 2 次（主张上限 0）；
+  首处 `fi-db715f951f2a` 第 191 行 update」。第二条 update 在 `source_seq=206`。
+- 两条 bundle 均 `blocked`（非 `candidate`/`final`）；`5/5` 分母与脱敏门未放宽。
+
+### 11.3 A+B 跨会话合并与排序
+
+同一命令重复 `--input` 合并 A（`523488` B，sha `4c777ddc28839b7f71dab1f5bede72c893d278c384f7dd000686b39b6b9697b4`）
+与 B（`101395` B，sha `ee52a68d0efa66f53c38020f99575d4746a7e5961b5f87099b42608faa765d80`）：
+
+| 项 | 值 |
+|---|---|
+| 聚合字节 / sha256 | `624883` / `b125d94520925c93ead50e362ddb040d91fae741fb9da2a5fd556c4ac3bdfcd5`（= sha256(A‖B)，独立复算一致） |
+| `source.inputs` | 2 条：A `sessions=1, turns=4`；B `sessions=1, turns=2`（按会话起始时间排序） |
+| `events.sessions` / `turns` | **2** / **6**（未混成单会话统计） |
+| 行账 / 工具 | 144 行；26 次工具调用（A 21 + B 5），52 配对 |
+| 覆盖 | conversation/tool-events/file-changes/test-runs=`complete`；**multi-agent=`complete`（observed=2）**；pipeline=`not_applicable` |
+| gaps | `no_test_runs=1` |
+| manifest 文件 sha256（双跑） | `650a1ce3adcb602e6cdeb7d8cf541ba4f326470e9b9f725b19d9874e7f15f292`（两次一致） |
+| bundle digest / 文件 sha（双跑） | `sha256:61a72517c664a819974deaad754b9c805e920138d3ea335a863cbbd9f0383837` / `39f3d34a169887f1936bf65843cfc0d423946f9dabfde08458f705a4fecdd75f`（两次一致） |
+| 时间线 / 矩阵 | 147 事件；claim 2 / refuted 2 / inconclusive 1 / not_checked 2 |
+
+- **canonical 排序**：(会话起始时间, 源 sha256)。`--input A --input B` 与
+  `--input B --input A` 产出字节一致的 manifest 与 bundle（摘要见上表）。
+- 多会话的缺席型主张仍只给单会话 `scope`，因此「没有更新」这类主张降级
+  `inconclusive(multi-session-scope)`，不因合并而放宽缺席门；这一点在本批的
+  临时 probe claims（未入仓）上实测。
+- 本节的 claims 是 `%TEMP%` 探针（case `TP-R22B-AB`），**未入仓**；入仓的真实
+  claims 只有 B/C 两份，避免把「多会话样本」伪装成单会话结论。
+
+### 11.4 负控（真实副本）
+
+| 负控 | 结果 |
+|---|---|
+| 3/5 claims（B 的 required_checks 删到 3 对） | `契约违约：required_checks 必须恰好覆盖五对…`，**rc=3**，不落 bundle |
+| B 副本追加 1 行坏 JSON + 1 条未知事件 | 36 行，parsed 35 / bad 1；`gaps.bad_line=1`、`unmapped_event_type=1`；coverage 降为 `partial`（conversation/tool-events/file-changes/test-runs 全 `partial`） |
+| 源文件 sha | A/B/C 读取前后均为 `4c777d…` / `ee52a6…` / `6137fc…`，未变 |
+| 0 原始日志入仓 | `git status` 无 JSONL；`raw_included=false`；leak `findings=0` |
+
+坏行副本的源行定位：坏 JSON 与未知事件分别成为 `parse_error` / `unmapped`
+时间线事件（`source_seq` 指向合并后的全局行号）。
+
+### 11.5 第三方独立重建（新 shell / 新 cwd / 独立进程）
+
+构建 B/C bundle 后，在**仓外** `%TEMP%` 目录用 `cmd.exe` 起独立进程（工作目录
+`%TEMP%\tp-r22b-thirdparty`，`node` 与 `bin` 用绝对路径）：
+
+```console
+> cd /d %TEMP%\tp-r22b-thirdparty
+> node <repo>\bin\traceproof case bundle verify \
+    --bundle %TEMP%\...\TP-CODEX-REAL-B.bundle.json --out %TEMP%\...\vb \
+    --input %TEMP%\...\session-b.jsonl --claims <repo>\samples\r2-real\claims.codex-real-b.json \
+    --manifest %TEMP%\...\TP-CODEX-REAL-B.manifest.json
+```
+
+| 样本 | scope / full_recompute | integrity | semantics | result | exit |
+|---|---|---|---|---|---|
+| B | `full_recompute` / true | ok | ok | **match** | 1（包 blocked） |
+| C | `full_recompute` / true | ok | ok | **match** | 1（包 blocked） |
+| A+B（两份 `--input`，顺序反转） | `full_recompute` / true | ok | ok | **match** | 1（包 blocked） |
+
+- `rebuilt=["index","claim-matrix","organs"]`，`not_rebuilt=["timeline","redaction"]`
+  （别名 key 不入包，事件 ID 无法复原）；`trusted_bundle_results=false`。
+- A+B 第三方 verify 用两份 `--input` 且顺序与构建时相反，仍 `match`，
+  聚合 sha 与 `source.inputs` 逐份对账通过。
+
+### 11.6 本批边界
+
+1. **Claude 侧真实工具路径仍为 0 样本**：两份真实 Claude 导出都是 API 失败会话；
+   Claude 的 `tool_use`/`tool_result` 仍只被合成样例覆盖。
+2. **C 的 `web_search_call` 不映射**：没有 `call_id`/结果，按未知事件计；
+   对应域如实 `partial`。不把它包装成工具调用或静默丢弃。
+3. **多会话缺席主张**：当前只给单会话 `scope`，多会话缺席降级 `inconclusive`；
+   逐会话窗口与 `agent-conflict` 正式接入属 R2.3。
+4. **candidate 正例**仍留 R2.3（`agent-conflict` / `pipeline-run` 接齐后再测）；
+   本批真实产物一律 `blocked`。
+5. 仓库只新增脱敏 claims；manifest/bundle/verify 只存在于 `%TEMP%`。

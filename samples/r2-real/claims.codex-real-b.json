@@ -1,0 +1,68 @@
+{
+  "schema": "traceproof.r2.claims/1",
+  "case_id": "TP-CODEX-REAL-B",
+  "synthetic": false,
+  "coverage_policy": {
+    "version": "r2.0",
+    "required_checks": [
+      { "verb": "rework-evidence", "check": "rework" },
+      { "verb": "session-replay", "check": "episode" },
+      { "verb": "tool-ops-attribution", "check": "totals" },
+      { "verb": "agent-conflict", "check": "conflict" },
+      { "verb": "pipeline-run", "check": "run" }
+    ]
+  },
+  "claims": [
+    {
+      "claim_id": "codex-real-b-no-write",
+      "verb": "rework-evidence",
+      "check": "rework",
+      "required": true,
+      "assertion_kind": "absence",
+      "assertion": "本会话没有新增、更新或删除任何文件（文件变更计数应为 0）",
+      "expect": { "file_adds": 0, "file_updates": 0, "file_deletes": 0 },
+      "evidence_expected": { "domain": "file-changes", "kind": "scope", "min_nodes": 0 }
+    },
+    {
+      "claim_id": "codex-real-b-fix-verified",
+      "verb": "session-replay",
+      "check": "episode",
+      "required": true,
+      "assertion_kind": "presence",
+      "assertion": "缺陷修复有测试运行证据：至少一个测试转绿的 episode",
+      "expect": { "episodes_min": 1, "status": "verified_by_run", "test_runs_min": 1 },
+      "evidence_expected": { "domain": "test-runs", "kind": "node", "min_nodes": 1 }
+    },
+    {
+      "claim_id": "codex-real-b-tool-totals",
+      "verb": "tool-ops-attribution",
+      "check": "totals",
+      "required": true,
+      "assertion_kind": "presence",
+      "assertion": "本会话共 5 次工具调用，失败 0 次，没有可观察的失败恢复",
+      "expect": { "tool_calls": 5, "calls_error": 0, "recovered": false },
+      "evidence_expected": { "domain": "tool-events", "kind": "node", "min_nodes": 1 }
+    },
+    {
+      "claim_id": "codex-real-b-single-agent",
+      "verb": "agent-conflict",
+      "check": "conflict",
+      "required": true,
+      "assertion_kind": "absence",
+      "assertion": "没有跨工作区的同文件改动冲突",
+      "expect": { "conflict": "none" },
+      "evidence_expected": { "domain": "multi-agent", "kind": "scope", "min_nodes": 0 }
+    },
+    {
+      "claim_id": "codex-real-b-pipeline",
+      "verb": "pipeline-run",
+      "check": "run",
+      "required": true,
+      "assertion_kind": "state",
+      "assertion": "流水线运行已完成（completed）",
+      "expect": { "run": "completed" },
+      "evidence_expected": { "domain": "pipeline-runs", "kind": "node", "min_nodes": 1 }
+    }
+  ],
+  "digest": "sha256:d0ef35b417f71030524f353397fd67e00a731a899cf9af9df2a05b5f11a0763c"
+}

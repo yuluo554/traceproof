@@ -32,7 +32,8 @@
         "bytes",
         "sha256",
         "read_only",
-        "unchanged_after_read"
+        "unchanged_after_read",
+        "inputs"
       ],
       "properties": {
         "kind": { "const": "session-export" },
@@ -45,7 +46,23 @@
         "bytes": { "type": "integer", "minimum": 0 },
         "sha256": { "$ref": "#/definitions/sha256" },
         "read_only": { "const": true },
-        "unchanged_after_read": { "const": true }
+        "unchanged_after_read": { "const": true },
+        "inputs": {
+          "description": "多输入来源清单，按 canonical 顺序（会话起始时间、源 sha256）。bytes/sha256 是聚合值：字节求和、按序拼接字节流的 sha256；单输入时聚合值等于唯一输入。sessions/turns 为该输入内如实的会话数与轮次数。",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["bytes", "sha256", "sessions", "turns"],
+            "properties": {
+              "bytes": { "type": "integer", "minimum": 0 },
+              "sha256": { "$ref": "#/definitions/sha256" },
+              "sessions": { "type": "integer", "minimum": 0 },
+              "turns": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
       }
     },
     "reader": {

@@ -38,6 +38,8 @@ export interface TimelineEvent {
   tool_name?: string
   file_alias?: string
   refs?: string[]
+  /** 多输入合并后的全局源行号（1-based）；bundle 里显式输出，单输入时序即源行号。 */
+  source_seq?: number
 }
 
 export interface OpslensEvent {
@@ -76,6 +78,17 @@ export interface Manifest {
     readonly sha256: string
     readonly read_only: true
     readonly unchanged_after_read: true
+    /**
+     * 多输入合并的来源清单，按 canonical 顺序（会话起始时间、源 sha256）。
+     * `bytes`/`sha256` 是清单的聚合值：字节求和、sha256 取按序拼接字节流的摘要。
+     * 单输入时聚合值与唯一输入相同，`inputs` 仍如实登记一条。
+     */
+    readonly inputs: ReadonlyArray<{
+      readonly bytes: number
+      readonly sha256: string
+      readonly sessions: number
+      readonly turns: number
+    }>
   }
   readonly reader: {
     readonly id: 'claude-jsonl' | 'codex-jsonl'
@@ -1323,16 +1336,94 @@ function buildOpslens(state: BuildState): OpslensPayload {
   return { schema: 'opslens.events/1', count: events.length, events }
 }
 
-function buildTimelineParseErrors(state: BuildState, lines: readonly ParsedLine[]): void {
+function buildTimelineParseErrors(state: BuildState, badSeqs: readonly number[]): void {
   const sessionAlias = state.sessionKeys.size === 0 ? state.aliaser.session('__unknown__') : state.aliaser.session([...state.sessionKeys].sort()[0])
-  for (const line of lines) {
-    if (line.status !== 'bad') continue
-    makeEvent(state, sessionAlias, 0, null, 'unknown', 'parse_error', 'error', `parse-error:${line.seq}`)
+  for (const seq of badSeqs) {
+    makeEvent(state, sessionAlias, 0, null, 'unknown', 'parse_error', 'error', `parse-error:${seq}`)
   }
 }
 
-export function ingestBytes(
-  bytes: Uint8Array,
+interface PreparedInput {
+  readonly bytes: Uint8Array
+  readonly sha256: string
+  readonly lines: readonly ParsedLine[]
+  readonly harness: Harness
+  readonly firstAt: string | null
+}
+
+function firstTimestampOf(lines: readonly ParsedLine[]): string | null {
+  let first: string | null = null
+  for (const line of lines) {
+    if (line.record === null) continue
+    const direct = validTimestamp(line.record.timestamp)
+    const meta =
+      line.record.type === 'session_meta' && isObject(line.record.payload)
+        ? validTimestamp(line.record.payload.timestamp)
+        : null
+    const candidate = direct ?? meta
+    if (candidate !== null && (first === null || candidate < first)) first = candidate
+  }
+  return first
+}
+
+function prepareInput(bytes: Uint8Array): PreparedInput {
+  const lines = parseLines(bytes)
+  return {
+    bytes,
+    sha256: sha256Hex(bytes),
+    lines,
+    harness: detectHarness(lines),
+    firstAt: firstTimestampOf(lines),
+  }
+}
+
+/**
+ * 多输入 canonical 顺序：会话起始时间升序，其次源 sha256 升序；无时间戳的输入排在最后。
+ * 同一组输入无论命令行顺序如何，合并结果一致；重复 sha 直接拒绝，避免重复计数。
+ */
+export function orderInputs(raw: readonly Uint8Array[]): readonly PreparedInput[] {
+  if (raw.length === 0) throw new R2InputError('至少需要一个 --input')
+  const parsed = raw.map(prepareInput)
+  const harness = parsed[0].harness
+  if (parsed.some((input) => input.harness !== harness)) {
+    throw new R2InputError('多份输入的 harness 不一致，拒绝混读')
+  }
+  const seen = new Set<string>()
+  for (const input of parsed) {
+    if (seen.has(input.sha256)) throw new R2InputError('多份输入重复（sha256 相同），拒绝重复计数')
+    seen.add(input.sha256)
+  }
+  return [...parsed].sort((a, b) => {
+    const left = a.firstAt ?? '\uffff'
+    const right = b.firstAt ?? '\uffff'
+    if (left !== right) return left < right ? -1 : 1
+    if (a.sha256 !== b.sha256) return a.sha256 < b.sha256 ? -1 : 1
+    return 0
+  })
+}
+
+/** 已排序输入的聚合来源：字节求和，sha256 取按序拼接字节流的摘要。 */
+export function aggregateSource(inputs: readonly PreparedInput[]): {
+  bytes: number
+  sha256: string
+  inputs: Array<{ bytes: number; sha256: string }>
+} {
+  const total = inputs.reduce((sum, input) => sum + input.bytes.length, 0)
+  const joined = Buffer.concat(inputs.map((input) => Buffer.from(input.bytes)))
+  return {
+    bytes: total,
+    sha256: sha256Hex(joined),
+    inputs: inputs.map((input) => ({ bytes: input.bytes.length, sha256: input.sha256 })),
+  }
+}
+
+export function sourceSeqOf(event: TimelineEvent): number | null {
+  const found = (event as unknown as { __seq?: number }).__seq
+  return typeof found === 'number' ? found : null
+}
+
+export function ingestInputs(
+  raw: readonly Uint8Array[],
   caseId: string,
   synthetic: boolean,
   aliaser: Aliaser,
@@ -1340,8 +1431,8 @@ export function ingestBytes(
   if (!isValidCaseId(caseId)) {
     throw new R2ContractError('case_id 非法或为 Windows 保留名')
   }
-  const lines = parseLines(bytes)
-  const harness = detectHarness(lines)
+  const inputs = orderInputs(raw)
+  const harness = inputs[0].harness
   const gaps = gapBook()
   const state: BuildState = {
     harness,
@@ -1370,43 +1461,63 @@ export function ingestBytes(
     missingToolNames: 0,
   }
 
-  let currentClaude = '__unknown__'
-  const codexMeta = { current: '__unknown__' }
   const sessions = new Map<string, SessionState>()
   const records: Record<string, unknown>[] = []
+  const badSeqs: number[] = []
+  const inputsMeta: Array<{ bytes: number; sha256: string; sessions: number; turns: number }> = []
   let turns = 0
+  let seqOffset = 0
 
-  for (const line of lines) {
-    if (line.record === null) {
-      records.push({})
-      if (line.status === 'bad') bumpGap(state, 'bad_line', '存在无法解析为 JSON 对象的行；原文不回显')
-      continue
-    }
-    const record = line.record
-    const rawSession = sessionKeyOf(record, harness, currentClaude, codexMeta)
-    if (rawSession === '__unknown__') state.unknownSessionRecords += 1
-    if (harness === 'claude') currentClaude = rawSession
-    let session = sessions.get(rawSession)
-    if (session === undefined) {
-      session = { raw: rawSession, alias: aliaser.session(rawSession), turn: 0 }
-      sessions.set(rawSession, session)
-      state.sessionKeys.add(rawSession)
-    }
-    const isPrompt = harness === 'claude' ? isClaudePrompt(record) : isCodexPrompt(record)
-    if (isPrompt) {
-      session.turn += 1
-      turns += 1
-      state.turnCounts.set(rawSession, session.turn)
-    }
-    const turn = session.turn
+  for (const input of inputs) {
+    let currentClaude = '__unknown__'
+    const codexMeta = { current: '__unknown__' }
+    const fileSessions = new Set<string>()
+    let fileTurns = 0
+    for (const line of input.lines) {
+      const seq = seqOffset + line.seq
+      if (line.record === null) {
+        records.push({})
+        if (line.status === 'bad') {
+          badSeqs.push(seq)
+          bumpGap(state, 'bad_line', '存在无法解析为 JSON 对象的行；原文不回显')
+        }
+        continue
+      }
+      const record = line.record
+      const rawSession = sessionKeyOf(record, harness, currentClaude, codexMeta)
+      if (rawSession === '__unknown__') state.unknownSessionRecords += 1
+      if (harness === 'claude') currentClaude = rawSession
+      fileSessions.add(rawSession)
+      let session = sessions.get(rawSession)
+      if (session === undefined) {
+        session = { raw: rawSession, alias: aliaser.session(rawSession), turn: 0 }
+        sessions.set(rawSession, session)
+        state.sessionKeys.add(rawSession)
+      }
+      const isPrompt = harness === 'claude' ? isClaudePrompt(record) : isCodexPrompt(record)
+      if (isPrompt) {
+        session.turn += 1
+        turns += 1
+        fileTurns += 1
+        state.turnCounts.set(rawSession, session.turn)
+      }
+      const turn = session.turn
 
-    for (const key of Object.keys(record)) state.topKeys.add(key)
-    for (const token of envelopeTokens(record)) state.envelope.add(token)
-    increment(state.byType, normalizeToken(record.type))
-    records.push(transformRecord(record, aliaser, harness))
+      for (const key of Object.keys(record)) state.topKeys.add(key)
+      for (const token of envelopeTokens(record)) state.envelope.add(token)
+      increment(state.byType, normalizeToken(record.type))
+      records.push(transformRecord(record, aliaser, harness))
 
-    if (harness === 'claude') processClaudeRecord(state, record, line.seq, session, turn)
-    else processCodexRecord(state, record, line.seq, session, turn)
+      if (harness === 'claude') processClaudeRecord(state, record, seq, session, turn)
+      else processCodexRecord(state, record, seq, session, turn)
+    }
+    inputsMeta.push({
+      bytes: input.bytes.length,
+      sha256: input.sha256,
+      sessions: fileSessions.size,
+      turns: fileTurns,
+    })
+    seqOffset += input.lines.length
   }
 
   // 先构造按行号的 tool_result 名称映射（Codex 的结果行可能没有名字，按 call_id 反查）。
@@ -1421,12 +1532,13 @@ export function ingestBytes(
   }
 
   const pairs = pairTools(state)
-  buildTimelineParseErrors(state, lines)
+  buildTimelineParseErrors(state, badSeqs)
   const opslens = buildOpslens(state)
 
-  const badCount = lines.filter((line) => line.status === 'bad').length
-  const blankCount = lines.filter((line) => line.status === 'blank').length
-  const parsedCount = lines.filter((line) => line.status === 'parsed').length
+  const allLines = inputs.flatMap((input) => input.lines)
+  const badCount = allLines.filter((line) => line.status === 'bad').length
+  const blankCount = allLines.filter((line) => line.status === 'blank').length
+  const parsedCount = allLines.filter((line) => line.status === 'parsed').length
   if (state.unknownEventTypes > 0) {
     // 计数在 process 阶段已按次 bump；这里不再重复。
   }
@@ -1509,6 +1621,7 @@ export function ingestBytes(
   const sortedTurnsBySession: Record<string, number> = {}
   for (const key of Object.keys(turnsBySession).sort()) sortedTurnsBySession[key] = turnsBySession[key]
 
+  const aggregate = aggregateSource(inputs)
   const withoutIntegrity = {
     schema: 'traceproof.r2.manifest/1' as const,
     case_id: caseId,
@@ -1518,10 +1631,16 @@ export function ingestBytes(
       harness,
       harness_versions: harnessVersions,
       format: 'jsonl' as const,
-      bytes: bytes.length,
-      sha256: sha256Hex(bytes),
+      bytes: aggregate.bytes,
+      sha256: aggregate.sha256,
       read_only: true as const,
       unchanged_after_read: true as const,
+      inputs: aggregate.inputs.map((input, index) => ({
+        bytes: input.bytes,
+        sha256: input.sha256,
+        sessions: inputsMeta[index].sessions,
+        turns: inputsMeta[index].turns,
+      })),
     },
     reader: {
       id: harness === 'claude' ? ('claude-jsonl' as const) : ('codex-jsonl' as const),
@@ -1529,7 +1648,7 @@ export function ingestBytes(
       projections: ['timeline', 'records', 'opslens-events'] as const,
     },
     events: {
-      lines_total: lines.length,
+      lines_total: allLines.length,
       lines_parsed: parsedCount,
       lines_blank: blankCount,
       lines_bad: badCount,
@@ -1555,7 +1674,7 @@ export function ingestBytes(
     integrity: { digest: contentDigest(withoutIntegrity) },
   }
 
-  let rawValues = collectRawValues(lines, harness)
+  let rawValues = collectRawValues(allLines, harness)
   rawValues = [...new Set(rawValues)].sort()
 
   return {
@@ -1583,6 +1702,15 @@ export function ingestBytes(
   }
 }
 
+export function ingestBytes(
+  bytes: Uint8Array,
+  caseId: string,
+  synthetic: boolean,
+  aliaser: Aliaser,
+): IngestResult {
+  return ingestInputs([bytes], caseId, synthetic, aliaser)
+}
+
 export function readInputStable(path: string): { bytes: Buffer; sha256: string; bytesCount: number } {
   try {
     const before = statSync(path)
@@ -1605,11 +1733,22 @@ export function readInputStable(path: string): { bytes: Buffer; sha256: string; 
   }
 }
 
+export function readInputsStable(paths: readonly string[]): Buffer[] {
+  if (paths.length === 0) throw new R2InputError('至少需要一个 --input')
+  return paths.map((path) => readInputStable(path).bytes)
+}
+
+export function ingestFiles(
+  paths: readonly string[],
+  caseId: string,
+  synthetic: boolean,
+  aliaser: Aliaser,
+): IngestResult {
+  return ingestInputs(readInputsStable(paths), caseId, synthetic, aliaser)
+}
+
 export function ingestFile(path: string, caseId: string, synthetic: boolean, aliaser: Aliaser): IngestResult {
-  const { bytes } = readInputStable(path)
-  const result = ingestBytes(bytes, caseId, synthetic, aliaser)
-  // readInputStable 已做前后 sha 比较；manifest 的 source 字段与本结果必须同源。
-  return result
+  return ingestFiles([path], caseId, synthetic, aliaser)
 }
 
 export function scanManifest(manifest: Manifest, rawValues: readonly string[]): LeakScan {
