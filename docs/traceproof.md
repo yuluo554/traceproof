@@ -106,13 +106,15 @@ VerbMissing: 未注册的器官：no-such          # 退出码 3
 其中「脱敏前置」这条是**结构性**验证：证据里的敏感键在 `makeRecord` 返回时就已是 `MASK`，
 并且序列化后的账本里搜不到原始值。
 
-## 10. R2 主体（R2.1b 已实现 ingest / prove / bundle build / bundle verify）
+## 10. R2 主体（R2.2a 已实现 ingest / prove / bundle build / bundle verify 并用真实 Codex 实测）
 
 本页 §1–§9 描述的是**单器官 `check`** 的契约，R2 不改它。产品主体是
 **Agent 工作过程举证包**：`case ingest → case prove → bundle build → bundle verify`，
 四对象为 trace-manifest / claims / evidence-bundle / bundle-verify。
 
-R2.1a 实现前两条命令、R2.1b 实现后两条（**合成日志**打通契约；真实日志留 R2.2）：
+R2.1a 实现前两条命令、R2.1b 实现后两条（**合成日志**打通契约）；R2.2a 用真实
+Codex 导出副本跑通四命令，并检出 `apply_patch` 的 Add/Update/Delete 文件变更、
+真实 claims 与删除/修改事件（跨会话与第三方独立重建仍留 R2.2b）：
 
 ```console
 $ traceproof case ingest --input samples/r2-contract/session.synthetic.jsonl \
@@ -128,23 +130,31 @@ $ traceproof case bundle verify --bundle <dir>/tp-r2-synthetic-0001.bundle.json 
 ```
 
 - `ingest` 只读 JSONL，三投影同源，别名化先于入账，先写 `.staging` 再发布
-  `<case_id>.manifest.json`；泄漏检查 `findings=0` 才发布。
+  `<case_id>.manifest.json`；泄漏检查 `findings=0` 才发布。Codex `apply_patch`
+  按 V4A 指令行生成 `file_change` 事件（`add`/`update`/`delete` + 路径别名 + 源行号），
+  `coverage.file-changes.observed` 按指令条数计；补丁正文不入包。
 - `prove` 校验 claims schema/digest/必需 5 对，运行 `rework-evidence` /
   `session-replay` / `tool-ops-attribution`；矩阵四态只到 stdout/`--json`，
   落盘只允许 manifest。`agent-conflict` / `pipeline-run` 不在本批，判 `not_checked`。
+  删除/修改主张用 `file_deletes` / `file_updates` / `file_adds` 期望键；
+  无测试运行的主张用 `test_runs_min` 显式降为 `inconclusive`（`missing:["test-runs"]`），
+  不把「没有测试运行」判成修复已证明。
 - `bundle build` 复用 prove 的同一读取与矩阵，组装 `<case_id>.bundle.json`：
   `status` 只 `blocked`/`candidate`；`raw_included=false`；时间线 ID 唯一；
   矩阵与 claims 逐条对齐；覆盖/摘要/digest 自洽；blocked 时 exit 1，不写成 candidate。
   先写 `.staging` 后发布。当前仅接三个 verb，5/5 claims 产物如实 blocked。
 - `bundle verify` 复核 bundle：无原始日志/claims → `bundle_integrity_only`、
-  `full_recompute=false`、`rebuilt` 只含 `index`/`claim-matrix`；原始日志 + claims
-  才允许 `full_recompute=true`（仅合成自检；真实日志 R2.2），且 `rebuilt` 写明 organs。
+  `full_recompute=false`、`rebuilt` 只含 `index`/`claim-matrix`；提供原始日志 + claims
+  才允许 `full_recompute=true`（真实 Codex 副本已实测 matched），且 `rebuilt` 写明 organs。
   `integrity`/`semantics` 分开、第一处分歧、`trusted_bundle_results=false`；
   包本身 blocked → exit 1。
 - **denominator invariant**：任何 bundle object 都基于 5/5 claims；`required_checks`
   少一条即契约违约 3（不设 synthetic 例外）；candidate 正例留 R2.3 五 verb 接齐后再测。
-- `full_recompute`/真实日志第三方复核、`agent-conflict`/`pipeline-run` 接入属 R2.2/R2.3，
-  本页不预支。
+- 真实 Codex 的聚合（`523488` B / 110 行 / 21 工具 / add 2 / update 0 / delete 1 /
+  `no_test_runs` gap）、矩阵四态、bundle `blocked` 与 verify 口径见
+  [`r2-session-gate.md`](r2-session-gate.md) §10（原始日志不入仓）。
+- 跨会话排序、第二份真实导出的第三方重建、真实 Update 事件样本与
+  `agent-conflict`/`pipeline-run` 接入仍属 R2.2b/R2.3，本页不预支。
 
 - 四对象、四态判定、聚合退出码与文件名/ID 规则：[`r2-traceproof-contract.md`](r2-traceproof-contract.md)
 - 真实 Claude 导出的只读实测、解析缺口与敏感负控：[`r2-session-gate.md`](r2-session-gate.md)

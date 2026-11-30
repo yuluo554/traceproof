@@ -387,6 +387,78 @@ test('ingest: Codex JSONL 容器可识别并完成工具配对', () => {
   assert.equal(result.manifest.coverage.domains.find((domain) => domain.id === 'test-runs').observed, 1)
 })
 
+test('ingest: Codex apply_patch 检出 Add/Update/Delete 文件变更并别名化路径', () => {
+  const patch = [
+    '*** Begin Patch',
+    '*** Update File: workspace/demo/src/alpha.ts',
+    '*** Delete File: workspace/demo/src/beta.ts',
+    '*** Add File: workspace/demo/src/gamma.ts',
+    '*** End Patch',
+  ].join('\n')
+  const content = lines(
+    {
+      type: 'session_meta',
+      timestamp: '2026-11-29T00:00:01.000Z',
+      payload: {
+        id: 'sess-codex-patch',
+        cli_version: '0.50.0',
+        timestamp: '2026-11-29T00:00:01.000Z',
+        cwd: 'workspace/demo',
+      },
+    },
+    {
+      type: 'response_item',
+      timestamp: '2026-11-29T00:00:02.000Z',
+      payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'patch demo' }] },
+    },
+    {
+      type: 'response_item',
+      timestamp: '2026-11-29T00:00:03.000Z',
+      payload: { type: 'custom_tool_call', name: 'apply_patch', call_id: 'call-patch-1', input: patch },
+    },
+    {
+      type: 'response_item',
+      timestamp: '2026-11-29T00:00:04.000Z',
+      payload: { type: 'custom_tool_call_output', call_id: 'call-patch-1', output: 'Success' },
+    },
+  )
+  const aliaser = new Aliaser(ALIAS_KEY)
+  const result = ingestBytes(Buffer.from(content), 'c-codex-patch', true, aliaser)
+  const changes = result.timeline.filter((event) => event.kind === 'file_change')
+  assert.deepEqual(
+    changes.map((event) => event.action),
+    ['update', 'delete', 'add'],
+  )
+  assert.deepEqual(
+    changes.map((event) => event.__seq),
+    [3, 3, 3],
+  )
+  const aliases = ['workspace/demo/src/alpha.ts', 'workspace/demo/src/beta.ts', 'workspace/demo/src/gamma.ts'].map(
+    (path) => aliaser.file(path),
+  )
+  assert.deepEqual(
+    changes.map((event) => event.file_alias),
+    aliases,
+  )
+  assert.equal(result.stats.file_changes, 3)
+  assert.equal(
+    result.manifest.coverage.domains.find((domain) => domain.id === 'file-changes').observed,
+    3,
+  )
+  const serialized = JSON.stringify({ timeline: result.timeline, manifest: result.manifest })
+  for (const path of ['alpha.ts', 'beta.ts', 'gamma.ts']) {
+    assert.equal(serialized.includes(path), false, `路径原值不应进入时间线/manifest：${path}`)
+  }
+  const patchRecord = result.records.find(
+    (record) => record.payload?.type === 'custom_tool_call' && record.payload?.name === 'apply_patch',
+  )
+  assert.ok(patchRecord, 'records 投影应保留工具调用')
+  const recordText = JSON.stringify(patchRecord)
+  for (const path of ['alpha.ts', 'beta.ts', 'gamma.ts']) {
+    assert.equal(recordText.includes(path), false, `records 投影里的路径应已别名化：${path}`)
+  }
+})
+
 test('ingest: case_id 语法与 Windows 保留名（任意大小写/扩展名）', () => {
   for (const valid of ['CONTRACT-001', 'COM10', 'NULL_POINT', 'tp-r2-synthetic-0001']) {
     assert.equal(isValidCaseId(valid), true, valid)

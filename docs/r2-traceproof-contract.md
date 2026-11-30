@@ -1,9 +1,11 @@
-# traceproof R2 · 过程举证包契约（R2.0，R2.1a 实现 ingest/prove，R2.1b 实现 bundle）
+# traceproof R2 · 过程举证包契约（R2.0，R2.1a 实现 ingest/prove，R2.1b 实现 bundle，R2.2a 真实 Codex 实测）
 
 > 本页是 R2 过程举证包的契约。R2.0 定义四对象、脱敏前置、四态判定、聚合退出码
 > 与文件名规则，并用一份真实会话导出证明格式适配可行。**R2.1a 已实现
 > `case ingest` 与 `case prove`**（合成日志 + 三个核心 verb）；**R2.1b 已实现
-> `bundle build` 与 `bundle verify`**（合成自检；真实日志第三方复核属 R2.2）。
+> `bundle build` 与 `bundle verify`**（合成自检）；**R2.2a 已用真实 Codex 导出
+> 跑通 ingest/prove/bundle/verify，并检出 apply_patch 的 Add/Update/Delete 文件变更**
+> （跨会话排序与第三方独立重建留 R2.2b）。
 > 单器官 `traceproof check <slug>` 的契约（账本三态、痕迹节点、退出码 0/1/2/3）
 > 不受本页影响，仍以 [`traceproof.md`](traceproof.md) 为准。
 
@@ -11,14 +13,16 @@
 
 | 命令 | 状态 | 说明 |
 |---|---|---|
-| `case ingest` | **已实现**（R2.1a） | 只读 JSONL；harness `claude`/`codex`；三投影同源；别名前置于入账；`.staging` 校验后发布 `<case_id>.manifest.json` |
-| `case prove` | **已实现**（R2.1a） | claims schema/digest/必需 5 对；运行 `rework-evidence` / `session-replay` / `tool-ops-attribution`；矩阵只到 stdout/`--json`；落盘只允许 manifest |
-| `bundle build` | **已实现**（R2.1b） | 复用 ingest/prove 的同一读取与器官执行；组装 evidence-bundle；先 `.staging` 后发布；blocked 不写成 candidate |
-| `bundle verify` | **已实现**（R2.1b） | integrity 与 semantics 分开；无 raw/claims 只能 `bundle_integrity_only`；`full_recompute` 仅合成自检 |
+| `case ingest` | **已实现**（R2.1a；R2.2a 真实 Codex 实测） | 只读 JSONL；harness `claude`/`codex`；三投影同源；别名前置于入账；`.staging` 校验后发布 `<case_id>.manifest.json`；Codex `apply_patch` 的 Add/Update/Delete 逐指令行进入 `file_change` 事件 |
+| `case prove` | **已实现**（R2.1a；R2.2a 真实 Codex 实测） | claims schema/digest/必需 5 对；运行 `rework-evidence` / `session-replay` / `tool-ops-attribution`；矩阵只到 stdout/`--json`；落盘只允许 manifest |
+| `bundle build` | **已实现**（R2.1b；R2.2a 真实 Codex 实测） | 复用 ingest/prove 的同一读取与器官执行；组装 evidence-bundle；先 `.staging` 后发布；blocked 不写成 candidate |
+| `bundle verify` | **已实现**（R2.1b；R2.2a 真实 Codex 实测） | integrity 与 semantics 分开；无 raw/claims 只能 `bundle_integrity_only`；提供 raw+claims 才走 `full_recompute`（真实 Codex 副本已实测） |
 
 R2.1a 的输入是合成日志 `samples/r2-contract/session.synthetic.jsonl`
 （`synthetic=true`，敏感形态用 `<EMAIL>` / `<ABS_PATH>` / `<SECRET>` 惰性占位符，
-负控值由测试运行时拼出）；**真实日志不入仓**。
+负控值由测试运行时拼出）；**真实日志不入仓**。R2.2a 的真实 Codex 复核用
+`%TEMP%`/仓外只读副本，仓库只提交脱敏 claims 样例
+`samples/r2-real/claims.codex-real.json`（`synthetic=false`，无原始日志）。
 `agent-conflict` / `pipeline-run` 不在 prove/bundle 的三个 verb 内，对应主张必须是
 `not_checked` 并写明 `missing[]`，不得用「本会话 0 写入」改写成长缺结论。
 
@@ -92,6 +96,24 @@ R2.1a 的输入是合成日志 `samples/r2-contract/session.synthetic.jsonl`
 - 允许保留：harness 名与版本、事件类型名、工具名、动作、状态、计数、时间戳、格式指纹；
 - `redaction.leak_check.passed` 必须为 `true`、`findings=0`，且这是发包必需条件，不是提示。
 
+### 3.4 Codex apply_patch 的文件变更事件（R2.2a）
+
+Codex 的 `apply_patch` 不是单一路径工具：一次调用可以同时包含多条 V4A 指令行。
+R2.2a 起，读取器**只解析指令行类型与路径**，为每条 `*** Add File:` /
+`*** Update File:` / `*** Delete File:` 生成一个 `file_change` 时间线事件：
+
+- `kind=file_change`，`action` = `add` / `update` / `delete`；
+- `file_alias` = 路径别名（HMAC 前 12 位，路径分隔符先归一）；
+- 事件节点挂到对应工具调用的 `session/turn/tool`，`seq` 为源行号（非序列化字段）；
+- **补丁正文不进入任何对象**；`records` 投影里的指令行路径同样先别名化，
+  因此 `rework-evidence` 的 findings 与 claims 矩阵不会回显原路径；
+- `coverage.file-changes.observed` 按**指令行条数**计，不再按工具调用条数计；
+  同一路径的 Add+Delete 会如实计为两条事件。
+- 无法解析出指令行的 `apply_patch` 仍按一条写类工具调用计数（不静默归零）；
+- 不改变 5/5 分母与四态语义：删除检出进入 `rework-evidence/rework` 主张的
+  `file_adds` / `file_updates` / `file_deletes` 期望键，由 prove 以
+  `file_change` 节点或完整覆盖窗口给出 `refuted`/`claim`。
+
 ## 4. trace-manifest
 
 | 字段 | 约束 |
@@ -145,6 +167,20 @@ R2.1a 的输入是合成日志 `samples/r2-contract/session.synthetic.jsonl`
 
 `coverage_policy.required_checks` 必须**恰好**是这 5 对，且每一对在 `claims[]` 里
 至少有一条 `required=true` 的主张。少一条即契约违约；不通过「少登记一条」缩小分母。
+
+### 5.2 本阶段可判定的 `expect` 键
+
+| verb/check | `expect` 键 | 语义（R2.2a） |
+|---|---|---|
+| `rework-evidence/rework` | `edits` / `edits_min` / `rework` | 原有返工阈值与版本链判定 |
+| `rework-evidence/rework` | `file_adds` / `file_updates` / `file_deletes` | 与 `file_change` 事件计数比对；`absence` 按上限、其余按精确计数 |
+| `session-replay/episode` | `episodes` / `episodes_min` / `status` | 原有 episode 判定 |
+| `session-replay/episode` | `test_runs_min` | 导出实际测试运行数不足时，主张 `inconclusive`（`missing:["test-runs"]`），不得把「没有测试运行」判成修复已证明 |
+| `tool-ops-attribution/totals` | `tool_calls` / `tool_calls_min` / `calls_error` / `failures_min` / `failure_rate` / `recovered` | 原有工具总量判定 |
+| `agent-conflict/conflict` / `pipeline-run/run` | `conflict` / `run` | 本阶段不运行对应 verb，结果固定 `not_checked` + `missing[]` |
+
+`file_deletes` 等删除/修改主张的证据优先指向对应的 `file_change` 节点；节点不存在但
+`file-changes` 域 `complete` 时，才用完整覆盖窗口（`scope`）承载 `refuted`。
 
 ## 6. evidence-bundle 与四态判定
 
@@ -258,6 +294,8 @@ R2 聚合层**调用**器官，不复制规则：
 - schema：`docs/schemas/trace-manifest.schema.json`、`claims.schema.json`、
   `evidence-bundle.schema.json`、`bundle-verify.schema.json`
 - 合成 claims 样例：`samples/r2-contract/claims.example.json`（`synthetic=true`，5 对，blocked 样本）
+- 真实 Codex claims 样例：`samples/r2-real/claims.codex-real.json`
+  （`synthetic=false`，5 对 + 删除/重复编辑主张；不含原始日志、真实 ID/路径/消息）
 - 合成会话样例：`samples/r2-contract/session.synthetic.jsonl`（`synthetic=true`）
 
 ## 12. R2.1a 实现边界与已知缺口

@@ -112,8 +112,8 @@ const DOMAIN_OF_VERB: Readonly<Record<string, string>> = Object.freeze({
 const LIMITS_BASE = [
   '过程证据只回答会话内过程主张，不等于最终工件质量或字节级验收结论。',
   'bundle 不含原始日志；时间线节点为 HMAC 别名，跨包不可关联，key 不入包。',
-  'R2.1b 仅连接 rework-evidence / session-replay / tool-ops-attribution；agent-conflict / pipeline-run 未接入。',
-  'bundle_integrity_only 只核对包内一致性；full_recompute 仅限合成自检，真实日志第三方复核属 R2.2。',
+  'R2.2a 仅连接 rework-evidence / session-replay / tool-ops-attribution；agent-conflict / pipeline-run 未接入。',
+  'bundle_integrity_only 只核对包内一致性；full_recompute 需提供原始日志 + claims，第三方独立复核仍属 R2.2b。',
   '不采信包内自述数字作为复核输入；缺席型 claim 仅在对应证据域 complete 时成立。',
 ] as const
 
@@ -191,7 +191,7 @@ export function buildBundle(prove: ProveResult, claims: ClaimsObject): Bundle {
     synthetic: claims.synthetic,
     status,
     raw_included: false as const,
-    producer: { tool: 'traceproof', version: 'r2.1' },
+    producer: { tool: 'traceproof', version: 'r2.2' },
     redaction: {
       policy_id: 'traceproof.redact/1',
       applied_before_ledger: true as const,

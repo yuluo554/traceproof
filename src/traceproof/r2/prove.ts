@@ -97,6 +97,7 @@ interface TimelineIndex {
   readonly toolCallsBySeq: Map<number, TimelineEvent[]>
   readonly toolResultsBySeq: Map<number, TimelineEvent[]>
   readonly toolCallsByTool: Map<string, TimelineEvent>
+  readonly fileChangesByAction: Map<string, TimelineEvent[]>
   readonly sessions: Set<string>
   readonly turns: Readonly<Record<string, number>>
   readonly primary: string
@@ -130,6 +131,7 @@ function buildIndex(ingest: IngestResult): TimelineIndex {
   const toolCallsBySeq = new Map<number, TimelineEvent[]>()
   const toolResultsBySeq = new Map<number, TimelineEvent[]>()
   const toolCallsByTool = new Map<string, TimelineEvent>()
+  const fileChangesByAction = new Map<string, TimelineEvent[]>()
   const sessions = new Set<string>()
   const counts = new Map<string, number>()
   for (const event of ingest.timeline) {
@@ -151,6 +153,10 @@ function buildIndex(ingest: IngestResult): TimelineIndex {
         if (bucket === undefined) toolResultsBySeq.set(seq, [event])
         else bucket.push(event)
       }
+    } else if (event.kind === 'file_change') {
+      const bucket = fileChangesByAction.get(event.action)
+      if (bucket === undefined) fileChangesByAction.set(event.action, [event])
+      else bucket.push(event)
     }
   }
   const primary =
@@ -163,6 +169,7 @@ function buildIndex(ingest: IngestResult): TimelineIndex {
     toolCallsBySeq,
     toolResultsBySeq,
     toolCallsByTool,
+    fileChangesByAction,
     sessions,
     turns: ingest.stats.turns_by_session,
     primary,
@@ -365,6 +372,32 @@ function evaluateRework(claim: R2Claim, state: ProbeState, index: TimelineIndex)
   if (evidence.session === null || evidence.session === undefined) {
     return { status: 'inconclusive', summary: '会话不可归一，返工主张未判定', missing: ['session-unparsed'] }
   }
+  const expect = claim.expect
+  const changeExpects: ReadonlyArray<readonly [string, 'add' | 'update' | 'delete', string]> = [
+    ['file_adds', 'add', '新增'],
+    ['file_updates', 'update', '更新'],
+    ['file_deletes', 'delete', '删除'],
+  ]
+  for (const [key, action, label] of changeExpects) {
+    if (!(key in expect)) continue
+    const expected = Number(expect[key])
+    const events = index.fileChangesByAction.get(action) ?? []
+    const actual = events.length
+    const violated = claim.assertion_kind === 'absence' ? actual > expected : actual !== expected
+    if (!violated) continue
+    const first = events[0] ?? null
+    const seq = first === null ? null : eventSeq(first)
+    const alias = first?.file_alias ?? 'fi-unknown'
+    const summary =
+      `${label}文件变更 ${actual} 次（主张${claim.assertion_kind === 'absence' ? '上限' : '计数'} ${expected}）` +
+      (first === null ? '' : `；首处 ${alias} 第 ${seq ?? '?'} 行 ${action}`)
+    if (first !== null) return { status: 'refuted', summary, evidence_ref: nodeOf(first) }
+    const scope = scopeOf(index, index.primary)
+    if (coverageComplete(claim, state) && scope !== null) {
+      return { status: 'refuted', summary, evidence_ref: scope }
+    }
+    return { status: 'inconclusive', summary, missing: ['file-changes-coverage'] }
+  }
   const findingsRaw = evidence.findings
   const findings = Array.isArray(findingsRaw)
     ? findingsRaw.filter((item): item is Record<string, unknown> => isObject(item))
@@ -380,7 +413,6 @@ function evaluateRework(claim: R2Claim, state: ProbeState, index: TimelineIndex)
   }, null)
   const anyRework = findings.some((finding) => finding.verdict === 'rework')
   const anyInsufficient = findings.some((finding) => finding.verdict === 'insufficient_data')
-  const expect = claim.expect
   let pass = true
   let violated: Record<string, unknown> | null = null
   let absentBecauseInsufficient = false
@@ -497,6 +529,14 @@ function evaluateEpisode(claim: R2Claim, state: ProbeState, index: TimelineIndex
   const detail =
     `episode ${episodes.length} 个` +
     (desiredStatus === null ? '' : `，状态 ${desiredStatus} 命中 ${matching.length} 个`)
+  const testRuns = state.domains.find((domain) => domain.id === 'test-runs')?.observed ?? 0
+  if ('test_runs_min' in expect && testRuns < Number(expect.test_runs_min)) {
+    return {
+      status: 'inconclusive',
+      summary: `${detail}；导出测试运行 ${testRuns} 次，未达到主张要求 ${Number(expect.test_runs_min)}`,
+      missing: ['test-runs'],
+    }
+  }
 
   if (!pass) {
     if (node !== null) return { status: 'refuted', summary: `${detail}；主张未满足`, evidence_ref: nodeOf(node) }

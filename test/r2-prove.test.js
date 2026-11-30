@@ -15,6 +15,7 @@ import { contentDigest, omitKey } from '../lib/traceproof/r2/canon.js'
 import { Aliaser, scanLeaks } from '../lib/traceproof/r2/ids.js'
 import { ingestBytes } from '../lib/traceproof/r2/ingest.js'
 import { validateClaims } from '../lib/traceproof/r2/claims.js'
+import { buildReport } from '../lib/traceproof/r2/prove.js'
 import { validateNamed } from '../lib/traceproof/r2/schema.js'
 import {
   ALIAS_KEY,
@@ -22,6 +23,7 @@ import {
   SAMPLE_CASE_ID,
   SAMPLE_JSONL,
   captureMain,
+  lines,
   rehashClaims,
   runtimeSensitiveSampleText,
   sampleBytes,
@@ -405,4 +407,67 @@ test('prove: claims.example.json 通过 schema 与 digest 校验', () => {
   const checked = validateClaims(claims)
   assert.equal(checked.case_id, SAMPLE_CASE_ID)
   assert.equal(checked.claims.length, 5)
+})
+
+test('prove: Codex apply_patch 删除事件可定位；无测试运行不硬判 claim', () => {
+  const caseId = 'tp-r2-codex-patch'
+  const content = lines(
+    {
+      type: 'session_meta',
+      timestamp: '2026-11-29T00:00:01.000Z',
+      payload: {
+        id: 'sess-codex-patch',
+        cli_version: '0.50.0',
+        timestamp: '2026-11-29T00:00:01.000Z',
+        cwd: 'workspace/demo',
+      },
+    },
+    {
+      type: 'response_item',
+      timestamp: '2026-11-29T00:00:02.000Z',
+      payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'patch demo' }] },
+    },
+    {
+      type: 'response_item',
+      timestamp: '2026-11-29T00:00:03.000Z',
+      payload: {
+        type: 'custom_tool_call',
+        name: 'apply_patch',
+        call_id: 'call-patch-1',
+        input: '*** Begin Patch\n*** Update File: workspace/demo/src/alpha.ts\n*** Delete File: workspace/demo/src/beta.ts\n*** Add File: workspace/demo/src/gamma.ts\n*** End Patch',
+      },
+    },
+    {
+      type: 'response_item',
+      timestamp: '2026-11-29T00:00:04.000Z',
+      payload: { type: 'custom_tool_call_output', call_id: 'call-patch-1', output: 'Success' },
+    },
+  )
+  const ingest = ingestBytes(Buffer.from(content), caseId, true, new Aliaser(ALIAS_KEY))
+  const claims = sampleClaims()
+  claims.case_id = caseId
+  claims.claims[0] = {
+    ...claims.claims[0],
+    claim_id: 'synthetic-no-delete',
+    assertion: '本会话没有删除任何文件',
+    expect: { file_deletes: 0 },
+  }
+  claims.claims[1] = {
+    ...claims.claims[1],
+    expect: { episodes_min: 1, status: 'verified_by_run', test_runs_min: 1 },
+  }
+  const report = buildReport(ingest, validateClaims(rehashClaims(claims)))
+  const byId = Object.fromEntries(report.claims_matrix.map((row) => [row.claim_id, row]))
+  const deleted = byId['synthetic-no-delete']
+  assert.equal(deleted.status, 'refuted')
+  const event = ingest.timeline.find((item) => item.event_id === deleted.evidence_ref.event_id)
+  assert.ok(event, '删除主张的 evidence_ref 不在时间线')
+  assert.equal(event.kind, 'file_change')
+  assert.equal(event.action, 'delete')
+  assert.equal(event.__seq, 3)
+  assert.match(event.file_alias, /^fi-/)
+  assert.match(deleted.summary, /fi-[0-9a-f]{12} 第 3 行 delete/)
+  const fixed = byId['synthetic-fixed-and-green']
+  assert.equal(fixed.status, 'inconclusive')
+  assert.deepEqual(fixed.missing, ['test-runs'])
 })

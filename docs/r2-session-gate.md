@@ -187,9 +187,14 @@ claims 对齐/四态计数/`scope` 可解析/缺席型 `claim` 必须有完整�
 
 ## 8. 已知边界与 R2.2 硬门
 
-1. **本机真实导出没有工具事件**：两份都是 API 失败会话，`tool_use`/`tool_result` 均为 0。
-   因此「工具调用配对、文件变更、测试运行」三条真实路径**未被真实输入跑通**，
-   只被 schema/语义规则与合成样例覆盖。不得据此声称 R2.2 已完成。
+> **R2.2a 更新（2026-11-30）**：本节 §1 / §4 / §5 对 **Codex 工具路径**的限制已被
+> 真实 Codex 导出实跑覆盖（见 §10）；未覆盖部分收敛为：跨会话排序、真实第二份
+> 导出的第三方重建（R2.2b），以及 Claude 侧工具路径的真实样本仍为 0。R2.2a 不把
+> 单会话样本外推成多 agent / pipeline 已判。
+
+1. **本机真实 Claude 导出没有工具事件**：两份都是 API 失败会话，`tool_use`/`tool_result` 均为 0；
+   Codex 真实导出已在 R2.2a 检出 21 次工具调用与 3 条文件变更事件（§10），
+   Claude 侧「工具调用配对、文件变更」仍只被 schema/合成样例覆盖。
 2. **单会话不能证明跨 agent 无冲突**：本样本 `events.sessions=1`，`multi-agent` 域只能是
    `not_applicable`（无多 agent 场景）或 `partial`（声明了多 agent 但缺导出）。
    `agent-conflict` 的缺席型 `claim` 需要 `multi-agent=complete` 且覆盖全部声明参与方；
@@ -251,3 +256,90 @@ $ traceproof case bundle verify --bundle <dir>/tp-r2-synthetic-0001.bundle.json 
   candidate、无 raw 却 full_recompute、raw_trace_present/sha 不一致、exit/result
   矛盾等语义负例。`test/r2-contract-negative.test.js` 与 `test/r2-bundle.test.js`
   分别锁定。
+
+## 10. R2.2a · 真实 Codex 导出实测（2026-11-30）
+
+本节记录 **Codex 真实导出**（非合成）的只读复核。原始 JSONL、真实会话/工具 ID、
+消息文本与本机路径**均未入仓**；仓库只提交脱敏 claims 样例
+`samples/r2-real/claims.codex-real.json`。副本放在仓外 review 目录，源文件前后 sha 一致。
+
+### 10.1 输入 A（主样本）
+
+| 项 | 值 |
+|---|---|
+| harness / reader | `codex` / `codex-jsonl` |
+| 字节数 | `523488` |
+| sha256（读取前 = 读取后） | `4c777ddc28839b7f71dab1f5bede72c893d278c384f7dd000686b39b6b9697b4` |
+| 行数 | 110（parsed 110 / blank 0 / bad 0） |
+| 工具调用 / 结果配对 | 21 / 21，未配对 0 |
+| 会话数 / 轮次数 | 1 / 4 |
+| 文件变更事件 | **3**：`add` 2、`update` 0、`delete` 1（同一路径别名；delete 在源行 94） |
+| 工具事件域 | `complete`，observed 42（21 use + 21 result） |
+| 测试运行 | 0（`gaps.no_test_runs=1`） |
+| 覆盖 | `partial`：conversation/tool-events/file-changes/test-runs=`complete`，pipeline-runs/multi-agent=`not_applicable` |
+| manifest digest | `sha256:32db3b43bb4025bc2be0c40ca6b22553aab3b5c32c95c952b4bf2ecd636fd580` |
+
+`apply_patch` 共 2 次调用：第 1 次 `Add File`，第 2 次 `Delete File` + `Add File`；
+同一路径因此出现两条 add 与一条 delete。删除/修改检出不是合成补丁：R2.2a 的读取器
+按 V4A 指令行生成 `file_change` 事件，路径先别名化，正文不进入任何对象。
+
+### 10.2 真实 claims 与矩阵
+
+`case_id=TP-CODEX-REAL-001`，`synthetic=false`，5 对必需检查 + 6 条主张
+（5 对核心检查各至少 1 条 `required=true`，另加 1 条重复编辑主张；6 条均 required）。
+claims 文件：
+`sha256=a8b09b1135c57a076ea7b88574f860381338e084d60c3fd8f47c909f6f314ea3`，
+`2970` B，digest `sha256:794f7639854e966d4a1dbfeb4aa98f8214d9d63b0ac1fcba196418eb008fb169`。
+
+| claim | 真实 A 事实 | 结论 |
+|---|---|---|
+| `codex-real-no-delete` | 检出 1 条 delete 文件变更（别名 `fi-04f1d2d4eff5`，源行 94） | **`refuted`**（节点 `ev-ef6b6db0f604`） |
+| `codex-real-no-repeat-edit` | 同一路径被写 2 次，返工判定 `not_rework` | **`refuted`**（节点为源行 94 的 tool_call） |
+| `codex-real-tool-totals` | 21 次调用，失败 2 次，失败后同类成功=true | **`claim`** |
+| `codex-real-fix-verified` | 0 次测试运行、0 个 episode | **`inconclusive`**（`missing:["test-runs"]`） |
+| `codex-real-single-agent` | 单会话，`multi-agent=not_applicable` | **`not_checked`**（`missing:["multi-agent-export"]`） |
+| `codex-real-pipeline-completed` | 无 pipeline 事件 | **`not_checked`**（`missing:["pipeline-events"]`） |
+
+四态计数 `claim=1 / refuted=2 / inconclusive=1 / not_checked=2`；`case prove` rc=1。
+「没有删除文件」「同一文件最多编辑 1 次」被真实事件推翻，而不是被硬凑成 claim；
+无测试运行、单会话、无 pipeline 三条缺口如实保留为不可判/未检查。
+
+- **删除/修改可定位**：delete 事件同时带脱敏 path 别名、源行号（`seq=94`）与
+  `kind=delete`；`add` 事件在源行 74 与 94。证据 ref 是时间线内真实事件 ID。
+- **不伪造 Update**：真实 A 的 `apply_patch` 指令行只有 Add/Delete，没有
+  `Update File`；`update` 解析路径由合成结构测试覆盖，但本样本的 update 计数为 0，
+  文档与回执不把它写成 1。
+
+### 10.3 bundle 与 verify
+
+| 项 | 值 |
+|---|---|
+| bundle digest | `sha256:2b2a033b8f4975ab98ea0886c35058d003388e96adea9584d01ee8f7307b245f` |
+| bundle 文件 sha256 | `277bc00c24a9bb80e4ccf7fe1b016149011eb19358f8d73e6ee86d70b13e38d7` |
+| status / exit | `blocked` / `1`（refuted + 必需主张不可判，如实阻断） |
+| 5/5 必需检查 | 通过（`required_checks` 恰好 5 对，每对 required=true） |
+| `raw_included` | `false` |
+| `timeline.event_count` | 113 |
+| `evidence_summary` | tool_calls 21 / file_changes 3 / test_runs 0 / pipeline_runs 0 |
+| leak check | `passed=true`，`findings=0` |
+| verify（raw+claims） | `full_recompute`，`result=match`，integrity/semantics 均 `ok`，`trusted_bundle_results=false`，rc=1（包本身 blocked） |
+| verify（仅 bundle） | `bundle_integrity_only`，`full_recompute=false`，`rebuilt=["index","claim-matrix"]`，`result=match` |
+
+### 10.4 负控与脱敏
+
+- 对 A 的**仓外副本**追加 1 行坏 JSON + 1 条未知事件类型后 ingest：112 行，
+  parsed 111 / bad 1；`gaps.bad_line=1`、`gaps.unmapped_event_type=1`，
+  时间线分别定位到源行 111（`parse_error`）与 112（`unmapped`）；
+  `coverage` 如实降为 `partial`。原始 A 与源文件 sha 未变。
+- 用真实 A 的 112 个敏感原值（会话/工具 ID、cwd、消息、补丁路径等）扫描
+  claims、manifest、bundle、verify 与 prove 输出：**findings=0**；未见真实路径/
+  会话 ID/工具 ID/消息文本。claims 文本只含计数与断言，bundle 只含 HMAC 别名与聚合。
+- `git status` 不出现任何 JSONL 副本；仓库提交的样例只有脱敏 claims。
+
+### 10.5 本批未覆盖（留 R2.2b）
+
+- 第二份真实 Codex 导出（`101395` B，
+  sha256 `ee52a68d0efa66f53c38020f99575d4746a7e5961b5f87099b42608faa765d80`）
+  已确认存在，但本批**不做跨会话排序/多 agent 判定**；单会话仍不得判无冲突。
+- 第三方独立重建、跨会话时间线与真实 Update 事件样本留 R2.2b；
+  candidate 正例仍留 R2.3（五 verb 接齐后）。

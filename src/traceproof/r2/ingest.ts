@@ -397,14 +397,43 @@ function filePathOf(input: Record<string, unknown>): string | null {
   return null
 }
 
-function patchPaths(input: unknown): string[] {
+const PATCH_OPERATION = /^\*\*\* (Add|Update|Delete) File:\s*(.+?)\s*$/
+
+interface PatchOperation {
+  readonly kind: 'add' | 'update' | 'delete'
+  readonly path: string
+}
+
+function patchOperationKind(verb: string): 'add' | 'update' | 'delete' {
+  if (verb === 'Add') return 'add'
+  if (verb === 'Delete') return 'delete'
+  return 'update'
+}
+
+/** 只解析 apply_patch 的 V4A 指令行：不保留补丁正文，也不猜测路径。 */
+function patchOperations(input: unknown): PatchOperation[] {
   if (typeof input !== 'string') return []
-  const paths: string[] = []
+  const operations: PatchOperation[] = []
   for (const line of input.split(/\r?\n/)) {
-    const match = line.match(/^\*\*\* (?:Update|Add|Delete) File:\s*(.+?)\s*$/)
-    if (match !== null) paths.push(match[1].trim().replace(/^["']|["']$/g, ''))
+    const match = line.match(PATCH_OPERATION)
+    if (match === null) continue
+    const path = match[2].trim().replace(/^["']|["']$/g, '')
+    if (path) operations.push({ kind: patchOperationKind(match[1]), path })
   }
-  return paths
+  return operations
+}
+
+/** 把补丁指令行里的路径原位替换为别名；补丁正文仍走 scrubText。 */
+function scrubPatchPaths(text: string, aliaser: Aliaser): string {
+  return text
+    .split(/\r?\n/)
+    .map((line) => {
+      const match = line.match(/^(\*\*\* (?:Add|Update|Delete) File:\s*)(.+?)(\s*)$/)
+      if (match === null) return line
+      const path = match[2].replace(/^["']|["']$/g, '')
+      return `${match[1]}${aliaser.file(path)}${match[3]}`
+    })
+    .join('\n')
 }
 
 function aliasBackupName(name: string, aliaser: Aliaser): string {
@@ -510,12 +539,12 @@ function transformPayload(payload: Record<string, unknown>, aliaser: Aliaser): R
     } else if (key === 'cwd') {
       out[key] = typeof value === 'string' ? aliaser.file(value) : value
     } else if (key === 'content' || key === 'output' || key === 'input' || key === 'text') {
-      if (typeof value === 'string') out[key] = scrubText(value, aliaser)
+      if (typeof value === 'string') out[key] = key === 'input' ? scrubText(scrubPatchPaths(value, aliaser), aliaser) : scrubText(value, aliaser)
       else if (Array.isArray(value) && (key === 'content')) {
         out[key] = value.map((item) => (isObject(item) ? transformBlock(item, aliaser) : scrubDeep(item, aliaser)))
       } else out[key] = scrubKeyed(key, value, aliaser)
     } else if (key === 'arguments') {
-      if (typeof value === 'string') out[key] = scrubText(value, aliaser)
+      if (typeof value === 'string') out[key] = scrubText(scrubPatchPaths(value, aliaser), aliaser)
       else if (isObject(value)) out[key] = transformInput(value, aliaser)
       else out[key] = scrubKeyed(key, value, aliaser)
     } else if (key === 'changes' && isObject(value)) {
@@ -1086,11 +1115,15 @@ function processCodexRecord(
     if (payloadType === 'custom_tool_call' && typeof payload.input === 'string') {
       input = { ...input, input: payload.input }
     }
+    const patchText =
+      typeof payload.input === 'string'
+        ? payload.input
+        : typeof payload.arguments === 'string'
+          ? payload.arguments
+          : null
+    const operations = name === 'apply_patch' ? patchOperations(patchText) : []
     let fileRaw = filePathOf(input)
-    if (fileRaw === null && typeof payload.input === 'string') {
-      const paths = patchPaths(payload.input)
-      if (paths.length > 0) fileRaw = paths[0]
-    }
+    if (fileRaw === null && operations.length > 0) fileRaw = operations[0].path
     const fileAlias = fileRaw === null ? null : state.aliaser.file(fileRaw)
     const action = codexAction(name)
     const event = makeEvent(
@@ -1108,6 +1141,23 @@ function processCodexRecord(
         ...(fileAlias === null ? {} : { fileAlias }),
       },
     )
+    operations.forEach((operation, index) => {
+      makeEvent(
+        state,
+        session.alias,
+        turn,
+        idAlias || null,
+        'file_change',
+        operation.kind,
+        'unknown',
+        `${session.raw}:${seq}:${index + 1}:file_change`,
+        {
+          ...(timestamp === null ? {} : { at: timestamp }),
+          fileAlias: state.aliaser.file(operation.path),
+        },
+      )
+      state.fileChanges += 1
+    })
     if (!TOOL_NAME.test(name)) bumpGap(state, 'invalid_tool_name', '工具名不符合时间线工具名字符集，时间线未输出该名字')
     if (!idRaw) bumpGap(state, 'missing_tool_id', '工具调用缺少 call_id，无法配对与挂节点')
     const command =
@@ -1136,7 +1186,7 @@ function processCodexRecord(
       eventId: event.event_id,
       result: null,
     })
-    if (action === 'edit' || action === 'write') state.fileChanges += 1
+    if (operations.length === 0 && (action === 'edit' || action === 'write')) state.fileChanges += 1
     if (command !== null && TEST_COMMAND.test(command)) state.testRuns += 1
     return
   }

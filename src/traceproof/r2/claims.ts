@@ -32,8 +32,8 @@ export const DOMAIN_OF_PAIR: Readonly<Record<string, string>> = Object.freeze({
 })
 
 const EXPECT_KEYS: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  'rework-evidence/rework': ['edits', 'edits_min', 'rework'],
-  'session-replay/episode': ['episodes', 'episodes_min', 'status'],
+  'rework-evidence/rework': ['edits', 'edits_min', 'rework', 'file_adds', 'file_updates', 'file_deletes'],
+  'session-replay/episode': ['episodes', 'episodes_min', 'status', 'test_runs_min'],
   'tool-ops-attribution/totals': [
     'tool_calls',
     'tool_calls_min',
