@@ -24,6 +24,7 @@ import { ingestInputs } from '../lib/traceproof/r2/ingest.js'
 import { validateClaims } from '../lib/traceproof/r2/claims.js'
 import { buildReport } from '../lib/traceproof/r2/prove.js'
 import { buildBundle, validateBundle } from '../lib/traceproof/r2/bundle.js'
+import { loadBuiltin } from '../lib/traceproof/verbs/index.js'
 import {
   ROOT,
   captureMain,
@@ -39,6 +40,8 @@ const ALIAS_KEY = 'r2-candidate-alias-key'
 const SESSION_A = join(ROOT, 'samples', 'r2-contract', 'session.candidate-a.jsonl')
 const SESSION_B = join(ROOT, 'samples', 'r2-contract', 'session.candidate-b.jsonl')
 const CLAIMS = join(ROOT, 'samples', 'r2-contract', 'claims.candidate.json')
+
+await loadBuiltin()
 
 function candidateClaims() {
   return readJson(CLAIMS)
