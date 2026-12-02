@@ -18,13 +18,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { contentDigest, omitKey } from '../lib/traceproof/r2/canon.js'
-import { Aliaser, scanLeaks } from '../lib/traceproof/r2/ids.js'
-import { ingestInputs } from '../lib/traceproof/r2/ingest.js'
-import { validateClaims } from '../lib/traceproof/r2/claims.js'
-import { buildReport } from '../lib/traceproof/r2/prove.js'
-import { buildBundle, validateBundle } from '../lib/traceproof/r2/bundle.js'
-import { loadBuiltin } from '../lib/traceproof/verbs/index.js'
+import { contentDigest, omitKey } from '../src/verbs/case/canon.js'
+import { Aliaser, scanLeaks } from '../src/verbs/case/ids.js'
+import { ingestInputs } from '../src/verbs/case/ingest.js'
+import { validateClaims } from '../src/verbs/case/claims.js'
+import { buildReport } from '../src/verbs/case/prove.js'
+import { buildBundle, validateBundle } from '../src/verbs/case/bundle.js'
+import { loadBuiltin } from '../src/verbs/index.js'
 import {
   ROOT,
   captureMain,

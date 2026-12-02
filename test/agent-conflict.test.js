@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { main } from '../lib/traceproof/cli.js'
+import { main } from '../src/cli.js'
 import {
   CLAIM,
   ContractError,
@@ -29,15 +29,15 @@ import {
   makeNode,
   makeRecord,
   recordToJSON,
-} from '../lib/traceproof/core/ledger.js'
-import { MASK, isSensitiveKey } from '../lib/traceproof/core/redact.js'
-import { Basis, NodeMissing } from '../lib/traceproof/core/trace-index.js'
-import { get } from '../lib/traceproof/core/registry.js'
-import { loadBuiltin } from '../lib/traceproof/verbs/index.js'
+} from '../src/core/ledger.js'
+import { MASK, isSensitiveKey } from '../src/core/redact.js'
+import { Basis, NodeMissing } from '../src/core/trace-index.js'
+import { get } from '../src/core/registry.js'
+import { loadBuiltin } from '../src/verbs/index.js'
 import {
   detectConflicts,
   rangeGap as conflictRangeGap,
-} from '../lib/traceproof/verbs/agent-conflict/index.js'
+} from '../src/verbs/agent-conflict/index.js'
 import {
   innermostPair,
   overlaps,
@@ -45,7 +45,7 @@ import {
   rangeGap,
   symbolSpans,
   symbolsTouching,
-} from '../lib/traceproof/verbs/agent-conflict/symbols.js'
+} from '../src/verbs/agent-conflict/symbols.js'
 
 await loadBuiltin()
 

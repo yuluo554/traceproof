@@ -11,12 +11,12 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { contentDigest, omitKey } from '../lib/traceproof/r2/canon.js'
-import { Aliaser, scanLeaks } from '../lib/traceproof/r2/ids.js'
-import { ingestBytes } from '../lib/traceproof/r2/ingest.js'
-import { validateClaims } from '../lib/traceproof/r2/claims.js'
-import { buildReport } from '../lib/traceproof/r2/prove.js'
-import { validateNamed } from '../lib/traceproof/r2/schema.js'
+import { contentDigest, omitKey } from '../src/verbs/case/canon.js'
+import { Aliaser, scanLeaks } from '../src/verbs/case/ids.js'
+import { ingestBytes } from '../src/verbs/case/ingest.js'
+import { validateClaims } from '../src/verbs/case/claims.js'
+import { buildReport } from '../src/verbs/case/prove.js'
+import { validateNamed } from '../src/verbs/case/schema.js'
 import {
   ALIAS_KEY,
   CLAIMS_JSON,

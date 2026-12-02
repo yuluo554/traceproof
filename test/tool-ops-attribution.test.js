@@ -23,7 +23,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { main } from '../lib/traceproof/cli.js'
+import { main } from '../src/cli.js'
 import {
   CLAIM,
   ContractError,
@@ -34,38 +34,38 @@ import {
   INCONCLUSIVE,
   REFUTED,
   Report,
-} from '../lib/traceproof/core/ledger.js'
-import { Basis, NodeMissing } from '../lib/traceproof/core/trace-index.js'
-import { get } from '../lib/traceproof/core/registry.js'
-import { BUILTIN_MODULES, loadBuiltin } from '../lib/traceproof/verbs/index.js'
+} from '../src/core/ledger.js'
+import { Basis, NodeMissing } from '../src/core/trace-index.js'
+import { get } from '../src/core/registry.js'
+import { BUILTIN_MODULES, loadBuiltin } from '../src/verbs/index.js'
 import {
   aggregateEvents,
   finishRow,
   timestampToSeconds,
   totalsOf,
   AGGREGATE_SCHEMA,
-} from '../lib/traceproof/verbs/tool-ops-attribution/aggregate.js'
+} from '../src/verbs/tool-ops-attribution/aggregate.js'
 import {
   attributeEvents,
   classifyEvent,
   matchedPatternCount,
   CATEGORY_OTHER,
   NOT_ATTRIBUTED,
-} from '../lib/traceproof/verbs/tool-ops-attribution/attribute.js'
+} from '../src/verbs/tool-ops-attribution/attribute.js'
 import {
   compareEvents,
   EVENT_SCHEMA,
   isSorted,
   normalizeEvent,
   readEventStream,
-} from '../lib/traceproof/verbs/tool-ops-attribution/event.js'
+} from '../src/verbs/tool-ops-attribution/event.js'
 import {
   aggregateParamsOf,
   DEFAULT_RULES,
   loadRulePack,
   RulePackError,
   STATUS_VERIFIED,
-} from '../lib/traceproof/verbs/tool-ops-attribution/rules.js'
+} from '../src/verbs/tool-ops-attribution/rules.js'
 import {
   assertEvidenceComplete,
   AXIS_FAILURE_RATE,
@@ -78,12 +78,12 @@ import {
   SUGGESTION_LOW_SIGNAL,
   SUGGESTION_NONE,
   SUGGESTION_REMOVE,
-} from '../lib/traceproof/verbs/tool-ops-attribution/suggest.js'
+} from '../src/verbs/tool-ops-attribution/suggest.js'
 import {
   evaluateToolOpsAttribution,
   toolOpsAttributionVerb,
   VERSION,
-} from '../lib/traceproof/verbs/tool-ops-attribution/index.js'
+} from '../src/verbs/tool-ops-attribution/index.js'
 
 await loadBuiltin()
 

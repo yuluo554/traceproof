@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { main } from '../lib/traceproof/cli.js'
+import { main } from '../src/cli.js'
 import {
   CLAIM,
   ContractError,
@@ -34,30 +34,30 @@ import {
   Report,
   makeNode,
   recordToJSON,
-} from '../lib/traceproof/core/ledger.js'
-import { Basis, NodeMissing } from '../lib/traceproof/core/trace-index.js'
-import { get } from '../lib/traceproof/core/registry.js'
-import { BUILTIN_MODULES, loadBuiltin } from '../lib/traceproof/verbs/index.js'
-import { pipelineRunVerb } from '../lib/traceproof/verbs/pipeline-run/index.js'
-import { validateDef } from '../lib/traceproof/verbs/pipeline-run/schema.js'
+} from '../src/core/ledger.js'
+import { Basis, NodeMissing } from '../src/core/trace-index.js'
+import { get } from '../src/core/registry.js'
+import { BUILTIN_MODULES, loadBuiltin } from '../src/verbs/index.js'
+import { pipelineRunVerb } from '../src/verbs/pipeline-run/index.js'
+import { validateDef } from '../src/verbs/pipeline-run/schema.js'
 import {
   buildIR,
   INPUT_VARIABLE,
   PREV_VARIABLE,
   segmentTemplate,
-} from '../lib/traceproof/verbs/pipeline-run/ir.js'
-import { compileScript } from '../lib/traceproof/verbs/pipeline-run/compiler.js'
+} from '../src/verbs/pipeline-run/ir.js'
+import { compileScript } from '../src/verbs/pipeline-run/compiler.js'
 import {
   defToForm,
   formToDef,
   serializeDef,
-} from '../lib/traceproof/verbs/pipeline-run/form-model.js'
+} from '../src/verbs/pipeline-run/form-model.js'
 import {
   foldStart,
   foldUpdate,
   projectPipelineRun,
   sumUsage,
-} from '../lib/traceproof/verbs/pipeline-run/run-events.js'
+} from '../src/verbs/pipeline-run/run-events.js'
 
 await loadBuiltin()
 

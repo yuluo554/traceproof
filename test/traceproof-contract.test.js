@@ -13,7 +13,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { main } from '../lib/traceproof/cli.js'
+import { main } from '../src/cli.js'
 import {
   CLAIM,
   ContractError,
@@ -26,11 +26,11 @@ import {
   Report,
   makeNode,
   makeRecord,
-} from '../lib/traceproof/core/ledger.js'
-import { Basis, NodeMissing } from '../lib/traceproof/core/trace-index.js'
-import { VerbMissing, allVerbs, get, register } from '../lib/traceproof/core/registry.js'
-import { MASK, redactDeep } from '../lib/traceproof/core/redact.js'
-import { BUILTIN_MODULES } from '../lib/traceproof/verbs/index.js'
+} from '../src/core/ledger.js'
+import { Basis, NodeMissing } from '../src/core/trace-index.js'
+import { VerbMissing, allVerbs, get, register } from '../src/core/registry.js'
+import { MASK, redactDeep } from '../src/core/redact.js'
+import { BUILTIN_MODULES } from '../src/verbs/index.js'
 
 //: 测试用占位串：只在运行时拼出来，源码里不出现任何形似凭据的字面量。
 const SAMPLE = ['placeholder', 'value', 'not', 'a', 'secret'].join('-')

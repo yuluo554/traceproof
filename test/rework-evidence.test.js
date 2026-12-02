@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { main } from '../lib/traceproof/cli.js'
+import { main } from '../src/cli.js'
 import {
   CLAIM,
   ContractError,
@@ -28,10 +28,10 @@ import {
   EXIT_OK,
   INCONCLUSIVE,
   REFUTED,
-} from '../lib/traceproof/core/ledger.js'
-import { Basis, NodeMissing } from '../lib/traceproof/core/trace-index.js'
-import { get } from '../lib/traceproof/core/registry.js'
-import { BUILTIN_MODULES, loadBuiltin } from '../lib/traceproof/verbs/index.js'
+} from '../src/core/ledger.js'
+import { Basis, NodeMissing } from '../src/core/trace-index.js'
+import { get } from '../src/core/registry.js'
+import { BUILTIN_MODULES, loadBuiltin } from '../src/verbs/index.js'
 import {
   DEFAULTS,
   DUP_DISCLOSURE,
@@ -44,7 +44,7 @@ import {
   SYMBOL_PREFIX_TOKENS,
   SYMBOL_SUFFIX_TOKENS,
   WRITE_EVENT_KINDS,
-} from '../lib/traceproof/verbs/rework-evidence/defaults.js'
+} from '../src/verbs/rework-evidence/defaults.js'
 import {
   IR_VERSION,
   KINDS,
@@ -53,7 +53,7 @@ import {
   parseClaudeSession,
   parseCodexSession,
   readSnapshotFileMap,
-} from '../lib/traceproof/verbs/rework-evidence/parse.js'
+} from '../src/verbs/rework-evidence/parse.js'
 import {
   REASON_CHAIN_MISSING,
   REASON_EDITS,
@@ -63,7 +63,7 @@ import {
   VERDICT_NOT_REWORK,
   VERDICT_REWORK,
   analyzeRework,
-} from '../lib/traceproof/verbs/rework-evidence/rework.js'
+} from '../src/verbs/rework-evidence/rework.js'
 import {
   computeReadEditRatio,
   computeSessionMetrics,
@@ -78,14 +78,14 @@ import {
   sequenceRatio,
   symbolsFromWritePayloads,
   writePayloadsFromRecords,
-} from '../lib/traceproof/verbs/rework-evidence/metrics.js'
+} from '../src/verbs/rework-evidence/metrics.js'
 import {
   ASSERTED_VALUES,
   CHECKS,
   VERSION,
   evaluate,
   reworkEvidenceVerb,
-} from '../lib/traceproof/verbs/rework-evidence/index.js'
+} from '../src/verbs/rework-evidence/index.js'
 
 await loadBuiltin()
 

@@ -10,8 +10,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { main } from '../lib/traceproof/cli.js'
-import { contentDigest } from '../lib/traceproof/r2/canon.js'
+import { main } from '../src/cli.js'
+import { contentDigest } from '../src/verbs/case/canon.js'
 
 export const ROOT = fileURLToPath(new URL('..', import.meta.url))
 export const SAMPLE_JSONL = join(ROOT, 'samples', 'r2-contract', 'session.synthetic.jsonl')

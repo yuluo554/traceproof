@@ -17,19 +17,19 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { contentDigest, omitKey } from '../lib/traceproof/r2/canon.js'
-import { Aliaser, scanLeaks } from '../lib/traceproof/r2/ids.js'
-import { ingestBytes } from '../lib/traceproof/r2/ingest.js'
-import { validateClaims } from '../lib/traceproof/r2/claims.js'
+import { contentDigest, omitKey } from '../src/verbs/case/canon.js'
+import { Aliaser, scanLeaks } from '../src/verbs/case/ids.js'
+import { ingestBytes } from '../src/verbs/case/ingest.js'
+import { validateClaims } from '../src/verbs/case/claims.js'
 import {
   buildBundle,
   validateBundle,
   validateBundleIntegrity,
   validateBundleSemantics,
-} from '../lib/traceproof/r2/bundle.js'
-import { validateVerify } from '../lib/traceproof/r2/verify.js'
-import { validateNamed } from '../lib/traceproof/r2/schema.js'
-import { objectName } from '../lib/traceproof/r2/store.js'
+} from '../src/verbs/case/bundle.js'
+import { validateVerify } from '../src/verbs/case/verify.js'
+import { validateNamed } from '../src/verbs/case/schema.js'
+import { objectName } from '../src/verbs/case/store.js'
 import {
   ALIAS_KEY,
   CLAIMS_JSON,

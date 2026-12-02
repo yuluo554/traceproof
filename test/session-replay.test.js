@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { main } from '../lib/traceproof/cli.js'
+import { main } from '../src/cli.js'
 import {
   CLAIM,
   ContractError,
@@ -27,24 +27,24 @@ import {
   INCONCLUSIVE,
   makeNode,
   makeRecord,
-} from '../lib/traceproof/core/ledger.js'
-import { MASK } from '../lib/traceproof/core/redact.js'
-import { Basis, NodeMissing } from '../lib/traceproof/core/trace-index.js'
-import { get } from '../lib/traceproof/core/registry.js'
-import { loadBuiltin } from '../lib/traceproof/verbs/index.js'
+} from '../src/core/ledger.js'
+import { MASK } from '../src/core/redact.js'
+import { Basis, NodeMissing } from '../src/core/trace-index.js'
+import { get } from '../src/core/registry.js'
+import { loadBuiltin } from '../src/verbs/index.js'
 import {
   FormatProblem,
   detectHarness,
   normalizeSession,
   parseExitCode,
-} from '../lib/traceproof/verbs/session-replay/readers.js'
+} from '../src/verbs/session-replay/readers.js'
 import {
   failureEvidence,
   matchesBugTerm,
   reconstructAll,
   splitEpisodes,
   testCommandOf,
-} from '../lib/traceproof/verbs/session-replay/episode.js'
+} from '../src/verbs/session-replay/episode.js'
 
 await loadBuiltin()
 
@@ -642,7 +642,7 @@ test('cli: 痕迹包缺版本 -> 3', async () => {
 
 const SAMPLE = ['placeholder', 'value', 'not', 'a', 'secret'].join('-')
 const DEFAULTS = JSON.parse(
-  readFileSync(new URL('../lib/traceproof/verbs/session-replay/data/session-replay-defaults.json', import.meta.url), 'utf8'),
+  readFileSync(new URL('../src/traceproof/verbs/session-replay/data/session-replay-defaults.json', import.meta.url), 'utf8'),
 )
 
 for (const entry of samples) {

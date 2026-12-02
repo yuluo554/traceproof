@@ -10,11 +10,11 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { canonicalJSON, contentDigest, omitKey, prettyJSON, sha256Hex } from '../lib/traceproof/r2/canon.js'
-import { Aliaser, isValidCaseId, scanLeaks } from '../lib/traceproof/r2/ids.js'
-import { ingestBytes, ingestFile, readInputStable, scanManifest } from '../lib/traceproof/r2/ingest.js'
-import { validateManifest } from '../lib/traceproof/r2/manifest.js'
-import { validateNamed } from '../lib/traceproof/r2/schema.js'
+import { canonicalJSON, contentDigest, omitKey, prettyJSON, sha256Hex } from '../src/verbs/case/canon.js'
+import { Aliaser, isValidCaseId, scanLeaks } from '../src/verbs/case/ids.js'
+import { ingestBytes, ingestFile, readInputStable, scanManifest } from '../src/verbs/case/ingest.js'
+import { validateManifest } from '../src/verbs/case/manifest.js'
+import { validateNamed } from '../src/verbs/case/schema.js'
 import {
   ALIAS_KEY,
   SAMPLE_CASE_ID,

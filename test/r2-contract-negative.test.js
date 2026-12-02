@@ -14,16 +14,16 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { Aliaser, isValidCaseId } from '../lib/traceproof/r2/ids.js'
-import { ingestBytes } from '../lib/traceproof/r2/ingest.js'
-import { validateManifest } from '../lib/traceproof/r2/manifest.js'
-import { validateClaims } from '../lib/traceproof/r2/claims.js'
-import { loadSchema, validateNamed } from '../lib/traceproof/r2/schema.js'
+import { Aliaser, isValidCaseId } from '../src/verbs/case/ids.js'
+import { ingestBytes } from '../src/verbs/case/ingest.js'
+import { validateManifest } from '../src/verbs/case/manifest.js'
+import { validateClaims } from '../src/verbs/case/claims.js'
+import { loadSchema, validateNamed } from '../src/verbs/case/schema.js'
 import {
   assertOutputDir,
   objectName,
   stagingPath,
-} from '../lib/traceproof/r2/store.js'
+} from '../src/verbs/case/store.js'
 import {
   ALIAS_KEY,
   SAMPLE_CASE_ID,
