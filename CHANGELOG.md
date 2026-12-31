@@ -2,6 +2,14 @@
 
 本项目的版本记录。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 文档
+
+- 新增 [docs/ARCHITECTURE-REVIEW.md](docs/ARCHITECTURE-REVIEW.md)：基于真实代码/依赖与实测基准的架构评估，结论为**保持 TS/JS（dsh 插件 + 零依赖取证账本 CLI），不改用 Rust**。含冷启动 / 进程内 / 包体 / 测试基准表（1,405 条 3.18–3.37 s、npm 包 51.2 kB）、100× 不可达原因与未来可选 Rust core 的触发条件 / 最小边界。
+- README 新增「架构与性能」段：链接评估文档与基准表，说明保持 TS/JS 是主动架构决策。
+- 无功能代码改动、无新增运行时依赖、命令面与退出码不变。
+
 ## [0.2.0] - 2026-10-19
 
 ### 修复
